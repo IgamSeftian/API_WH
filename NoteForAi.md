@@ -1,0 +1,292 @@
+# NoteForAi - API WH (ScanWH API)
+
+## Ringkasan
+REST API Node.js/Express untuk menerima data **Arrival Check** dari aplikasi Android
+**ScanWH** (Flutter) dan menyimpannya ke MySQL. Sejak 7 Des 2026 API dipisahkan dari
+repo Flutter (`C:\Igam\ScanWH\api`) menjadi project mandiri di `C:\Igam\API_WH`.
+
+Selain API, project ini menyajikan **halaman data** (grid Arrival Check + child grid
+foto) untuk memeriksa data yang sudah masuk tanpa membuka HeidiSQL/phpMyAdmin.
+
+## Stack
+- Node.js (CommonJS, `require`)
+- Express 4, `cors`, `dotenv`, `mysql2/promise` (connection pool)
+- Frontend statis vanilla HTML/CSS/JS (tanpa build step, tanpa framework)
+- MySQL/MariaDB
+
+## Struktur Folder
+```
+API_WH/
+├─ src/
+│  ├─ app.js       # routes, validasi, middleware auth + error, static serving
+│  ├─ config.js    # baca .env (PORT, DB_*, API_TOKEN, batas ukuran)
+│  ├─ db.js        # pool MySQL + CREATE TABLE IF NOT EXISTS
+│  └─ server.js    # entrypoint: initSchema lalu listen, graceful shutdown
+├─ public/
+│  ├─ index.html   # halaman data
+│  ├─ styles.css   # tema biru/putih
+│  └─ app.js       # fetch API, render grid + child grid foto
+├─ installer/
+│  ├─ install.bat      # dijalankan di mesin target (dari dalam exe)
+│  ├─ uninstall.bat    # disalin ke folder instalasi
+│  ├─ build-exe.ps1    # builder IExpress (payload.zip + node.zip)
+│  └─ build-exe.bat    # wrapper klik-dua-kali untuk builder
+├─ dist/
+│  └─ API_WH_Setup.exe # hasil build, tidak di-commit
+├─ start-api.cmd   # jalankan API + tulis logs/api.log
+├─ stop-api.bat    # hentikan proses node milik folder ini
+├─ .env            # konfigurasi aktif (JANGAN commit, berisi kredensial)
+├─ .env.example    # template konfigurasi
+├─ package.json    # npm start / npm run dev (node --watch)
+├─ NoteForAi.md    # dokumen ini
+└─ README.md       # panduan singkat
+```
+
+## Konfigurasi (`src/config.js`)
+Semua nilai dibaca dari `.env` di root project (bukan hardcode di kode):
+
+| Key | Default | Keterangan |
+| --- | --- | --- |
+| `PORT` | 8080 | Port HTTP |
+| `HOST` | 0.0.0.0 | Agar bisa diakses HP di LAN |
+| `DB_HOST` | 127.0.0.1 | Host MySQL |
+| `DB_PORT` | 3306 | Port MySQL |
+| `DB_USER` | root | User MySQL |
+| `DB_PASSWORD` | (kosong) | Password MySQL |
+| `DB_NAME` | scanwh | Nama database |
+| `DB_POOL_SIZE` | 10 | Opsional, connection limit |
+| `PALLET_LIST_TABLE` | `Arrival_Check_Tmp` | Tabel sumber GET `/api/listing-pallets` |
+| `PALLET_LIST_COLUMN` | `PalletNo` | Kolom sumber daftar pallet |
+| `API_TOKEN` | (kosong) | Jika diisi, semua `/api/*` (kecuali health) wajib token |
+| `PHOTO_MAX_BYTES` | 8388608 | Batas 1 foto setelah base64 di-decode |
+| `BODY_LIMIT` | 40mb | Batas payload JSON |
+
+Konfigurasi aktif saat ini: MySQL remote `192.168.0.23:3306`, user `igam`,
+database `OPRATION`. Password hanya ada di `.env` — jangan tulis di dokumen/kode.
+
+## Skema Database (dibuat otomatis saat start)
+`Arrival_Check_Tmp` — PK (`PalletNo`, `SackNo`)
+- `PalletNo` VARCHAR(11), `SackNo` TINYINT UNSIGNED
+- `UserID` VARCHAR(100), `Addtime` DATETIME, `UpdateTime` DATETIME
+- `grossKg` DECIMAL(10,2)
+- Pasangan Qty/Kg per jenis NG: `ngNeto`, `ngMg`, `ngMf`, `ngDr`, `ngWr`, `ngIs`,
+  `ngSc`, `ngCr`, `ngOs`, `ngUs`, `ngNem` (Qty INT, Kg DECIMAL(10,2))
+
+`Arrival_Check_Photos` — PK (`PalletNo`, `SackNo`, `Type`)
+- `Mime` VARCHAR(32), `Base64` LONGTEXT, `UserID`, `UpdateTime`
+
+`Arrival_Check_Optional_Defects` — PK (`PalletNo`, `SackNo`, `DefectName`)
+- `Qty` INT NULL, `Kg` DECIMAL(10,2) NULL, `UserID`, `UpdateTime`
+
+Pool memakai `dateStrings: true` supaya DATETIME dikembalikan sebagai string
+`YYYY-MM-DD HH:mm:ss` (konsisten dengan payload ekspor aplikasi).
+
+## Endpoint
+Semua response JSON `{ ok: true, ... }`; error `{ ok: false, error }`.
+Jika `API_TOKEN` diisi: header `Authorization: Bearer <token>` atau `x-api-token`.
+
+| Method | Path | Keterangan |
+| --- | --- | --- |
+| GET | `/api/health` | Cek server + koneksi DB (tanpa token) |
+| POST | `/api/arrival-checks` | Upsert satu/banyak record (`{ UserID, records: [...] }`) |
+| POST | `/api/arrival-checks/photos` | Upsert foto (`{ UserID, photos: [{ PalletNo, SackNo, Type, Mime, Base64 }] }`) |
+| GET | `/api/arrival-checks?palletNo=&sackNo=&limit=` | Daftar record (limit 1..5000, default 500) |
+| GET | `/api/listing-pallets` | Daftar string pallet unik, normalisasi trim/uppercase |
+| GET | `/api/arrival-checks/:palletNo/:sackNo` | Satu record |
+| GET | `/api/arrival-checks/:palletNo/:sackNo/photos` | Foto milik record (Type, Mime, Base64, UpdateTime) |
+| GET | `/api/arrival-checks/:palletNo/:sackNo/optional-defects` | Optional defect milik record |
+| GET | `/api/pallets` | Daftar palet + jumlah karung |
+| GET | `/` | Halaman data (static dari `public/`) |
+
+### Panduan GET, push (POST), dan CRUD melalui UI
+
+Contoh di bawah memakai PowerShell. Ganti `$baseUrl` dengan alamat server yang bisa dijangkau perangkat, dan isi `$headers` bila `API_TOKEN` aktif. Health bersifat publik; endpoint API lainnya tetap memerlukan token jika konfigurasi token diaktifkan.
+
+```powershell
+$baseUrl = 'http://192.168.0.23:8080'
+$headers = @{ Authorization = 'Bearer TOKEN_ANDA' }
+```
+
+#### GET data
+
+Ambil daftar pallet untuk pilihan/filter aplikasi:
+
+```powershell
+Invoke-RestMethod "$baseUrl/api/listing-pallets" -Headers $headers
+```
+
+Ambil semua karung untuk satu pallet (maksimum 5000), termasuk Berat Awal,
+field Qty/KG, waktu, dan `optionalDefects`:
+
+```powershell
+Invoke-RestMethod "$baseUrl/api/arrival-checks?palletNo=SEGU9064540&limit=5000" -Headers $headers
+```
+
+Ambil satu record. Jika kombinasi pallet dan karung tidak ada, server merespons
+HTTP 404. Foto dibaca terpisah agar Base64 tidak membebani daftar record:
+
+```powershell
+Invoke-RestMethod "$baseUrl/api/arrival-checks/SEGU9064540/1" -Headers $headers
+Invoke-RestMethod "$baseUrl/api/arrival-checks/SEGU9064540/1/photos" -Headers $headers
+```
+
+#### Push atau simpan data dengan POST
+
+HP 1 dapat mengirim Berat Awal minimal. Server membuat record bila belum ada;
+record bisa dibaca perangkat lain melalui GET:
+
+```powershell
+$body = @{
+  UserID = 'operator1'
+  records = @(@{ palletNo = 'SEGU9064540'; sackNo = 1; grossKg = 17.90 })
+} | ConvertTo-Json -Depth 8
+Invoke-RestMethod "$baseUrl/api/arrival-checks" -Method Post -Headers $headers `
+  -ContentType 'application/json' -Body $body
+```
+
+Untuk HP 2, GET pallet terlebih dahulu, gabungkan hasil server dengan edit lokal,
+lalu kirim snapshot lengkap record. Sertakan `grossKg` hasil GET supaya Berat Awal
+tetap tersedia. POST adalah upsert snapshot penuh untuk kolom Qty/KG tetap yang
+dikirim aplikasi lama: field tersebut yang tidak dikirim akan menjadi `NULL`.
+Optional defect yang dikirim disimpan di tabel tersendiri. Field `grossKg` yang
+tidak dikirim atau `null` mempertahankan nilai server; angka yang dikirim
+mengubahnya.
+
+```powershell
+$body = @{
+  UserID = 'operator2'
+  records = @(@{
+    palletNo = 'SEGU9064540'; sackNo = 1; grossKg = 17.90
+    ngNetoQty = 12; ngNetoKg = 12.30; ngDrQty = 1; ngDrKg = 0.40
+    optionalDefects = @{ TNF = @{ qty = 1; kg = 0.10 } }
+  })
+} | ConvertTo-Json -Depth 8
+Invoke-RestMethod "$baseUrl/api/arrival-checks" -Method Post -Headers $headers `
+  -ContentType 'application/json' -Body $body
+```
+
+Foto di-push melalui endpoint khusus `POST /api/arrival-checks/photos` dengan
+payload `{ UserID, photos: [{ PalletNo, SackNo, Type, Mime, Base64 }] }`.
+
+#### Operasi CRUD melalui halaman web
+
+Buka `http://<alamat-server>:8080/`. Halaman ini saat ini menyediakan operasi
+berikut:
+
+- **Read Arrival Check:** gunakan filter Container No, Karung, dan Limit lalu
+  tekan **Tampilkan**. Pilih baris untuk membaca foto. Centang muat ulang otomatis
+  untuk refresh berkala. **Reset** mengosongkan filter dan memuat ulang grid.
+- **Create/Update Container No aktif:** isi Container No dan User, lalu tekan
+  **Simpan**. UI mengirim `POST /api/container`; server melakukan upsert ke satu
+  baris aktif (`Id=1`). Nilai ini dapat dibaca melalui `GET /api/container`.
+- **Arrival Check:** UI belum menyediakan form create, edit, atau delete record.
+  Data Arrival Check hanya ditampilkan; pembuatan/pembaruan dilakukan lewat
+  `POST /api/arrival-checks` dari APK atau klien API. Tidak ada endpoint DELETE.
+
+UI halaman web belum mengirim header token. Karena itu, bila `API_TOKEN` diisi,
+permintaan API dari UI akan menerima 401 sampai UI ditambah dukungan input/token.
+Jangan menonaktifkan token untuk jaringan yang tidak tepercaya hanya agar UI bisa
+memuat data.
+
+### Aturan validasi (di `src/app.js`)
+- `PalletNo`: wajib, di-trim, uppercase, maks 11 karakter.
+- `SackNo`: integer 1..20.
+- Field Qty: angka >= 0 dan integer; field Kg: angka >= 0; kosong => `NULL`.
+- `UpdateTime`/`Addtime`: format `YYYY-MM-DD HH:mm:ss` atau ISO `T`; default sekarang.
+  `Addtime` tidak ikut di-update saat upsert ulang.
+- Nama optional defect: maks 64 karakter, hanya `A-Za-z0-9 ._-/&()`, wajib.
+- Foto: `Type` `[A-Za-z0-9_-]{1,32}`, Mime hanya `image/jpeg|png|webp`,
+  Base64 valid, ukuran <= `PHOTO_MAX_BYTES`.
+- Input PascalCase dan camelCase sama-sama diterima.
+- POST adalah snapshot penuh untuk kolom Qty/KG lama: field yang tidak dikirim diubah menjadi `NULL`. `grossKg` aman dipertahankan bila tidak dikirim atau `null`, dan hanya berubah jika diberi angka. Tidak ada cek konflik versi; untuk HP 2 lakukan GET, gabungkan data lokal, lalu POST lengkap dengan Berat Awal.
+- GET daftar/satu record menggabungkan `Arrival_Check_Optional_Defects` dalam `optionalDefects` object dengan pasangan `qty`/`kg`; foto tetap tidak dimuat ke respons record.
+
+## Halaman Data (`public/`)
+- URL: `http://<host>:<port>/` (contoh `http://127.0.0.1:8080/`).
+- **Grid utama**: semua kolom `Arrival_Check_Tmp`, header sticky, scroll
+  horizontal/vertikal. Filter Container No, Karung, Limit; tombol Tampilkan/Reset.
+  (Label UI memakai "Container No"; nama kolom/parameter tetap `PalletNo` /
+  `palletNo` agar kompatibel dengan aplikasi Flutter dan skema database.)
+- **Child grid foto**: klik sebuah baris -> panel foto memuat
+  `GET /api/arrival-checks/:palletNo/:sackNo/photos` dan menampilkan thumbnail
+  (`data:<Mime>;base64,...`). Klik foto untuk memperbesar (overlay, Esc menutup).
+- Status koneksi DB (health) di kanan atas, refresh tiap 30 detik.
+- Opsional "Muat ulang otomatis tiap 10 detik".
+- UI belum mengirim token. Jika `API_TOKEN` diisi, halaman akan 401 — untuk
+  sementara kosongkan token atau tambahkan input token di UI (belum dibuat).
+
+## Alur Data dari Aplikasi Flutter
+- Aplikasi (Setting) diisi URL API + token, lalu setiap simpan/autosave Arrival
+  Check mengirim POST (debounce ±2 detik); foto diunggah sekali per berkas.
+- Jika server tidak terjangkau, data tetap lokal dan dicoba lagi pada simpan
+  berikutnya. API tidak perlu pengetahuan offline.
+
+## Menjalankan
+```bash
+npm install       # jika node_modules belum ada
+npm start         # produksi
+npm run dev       # node --watch
+```
+Cek: `curl http://127.0.0.1:8080/api/health`.
+
+## Konvensi & Catatan Implementasi
+- Bahasa komentar/pesan error: Indonesia; kode: JavaScript CommonJS.
+- Error tak terduga -> 500 dengan pesan generik (detail hanya non-production).
+- Static file disajikan sebelum middleware auth supaya `index.html` tetap terbuka.
+- `node_modules` ikut tersalin saat pemisahan, jadi bisa langsung jalan tanpa
+  `npm install` (tetap disarankan `npm install` bila memindah mesin).
+- Port 8080 sering dipakai instance lama dari `C:\Igam\ScanWH\api`; untuk uji
+  cepat gunakan `PORT=8090 npm start` agar tidak bentrok.
+- Verifikasi cepat tanpa MySQL: `node --check src/*.js`; dengan MySQL:
+  start server lalu `GET /api/health` harus `database: "connected"`.
+
+## Installer (.exe sekali jalan)
+Build dari root project melalui `BuatExe.ps1`:
+
+```powershell
+ powershell -ExecutionPolicy Bypass -File .\BuatExe.ps1
+```
+
+Skrip ini meneruskan proses ke `installer\build-exe.ps1`, sehingga hasil dan
+proses installer tetap sama. Versi Node portable dapat dipilih:
+
+```powershell
+ powershell -ExecutionPolicy Bypass -File .\BuatExe.ps1 -NodeVersion v22.12.0
+```
+
+Alternatif wrapper lama:
+```bat
+installer\build-exe.bat
+```
+`installer\build-exe.ps1` melakukan: (1) menyalin `src`, `public`, `node_modules`, dokumen,
+`start-api.cmd`, `stop-api.bat`, `uninstall.bat` ke `.build\payload\` lalu
+membuat `payload.zip`; (2) memakai/mengunduh Node portable
+`node-v22.12.0-win-x64.zip` (cache di `%TEMP%\scanwh-node-...zip`); (3) menulis
+`.build\package.sed`; (4) menjalankan `iexpress /N /Q /M` hingga menghasilkan
+`dist\API_WH_Setup.exe` (± 34 MB). Build butuh internet hanya untuk unduhan Node
+pertama kali.
+
+Saat exe dijalankan, IExpress mengekstrak `install.bat`, `payload.zip`, `node.zip`
+ke folder temp lalu menjalankan `install.bat`:
+- target default `%LOCALAPPDATA%\Programs\ScanWH API` (tidak perlu admin),
+  bisa dioverride env `APIWH_TARGET`;
+- `.env` hanya dibuat dari `.env.default` bila belum ada (upgrade tidak menimpa);
+- shortcut Desktop + Startup (`ScanWH API.lnk`) untuk user saat ini;
+- menjalankan `start-api.cmd` dan membuka `http://127.0.0.1:<PORT>/`;
+- env `APIWH_NO_AUTOSTART=1` melewati shortcut/start, `APIWH_SILENT=1`
+  melewati `pause` (dipakai saat menguji instalasi).
+
+Catatan IExpress: SED wajib CRLF, gunakan format kanonis (`%TargetName%` di
+`[Options]`, nilai riil di `[Strings]`), path SED **jangan** dibungkus tanda kutip
+pada `Start-Process -ArgumentList`, dan prosesnya harus ditunggu karena
+`iexpress.exe` adalah GUI-subsystem (bisa keluar sebelum paket selesai).
+
+Kredensial DB ikut terbungkus di dalam `.env.default` (exe dapat diekstrak siapa
+pun yang memilikinya). Untuk distribusi eksternal, kosongkan/ganti kredensial
+setelah instalasi atau sediakan layar konfigurasi.
+
+## Ide Lanjutan (belum dikerjakan)
+- Pagination + sorting di grid, ekspor CSV.
+- Endpoint thumbnail (resize) agar payload foto lebih kecil.
+- Input token API di halaman UI / login sederhana.
+- Hapus folder lama `C:\Igam\ScanWH\api` setelah yakin tidak dipakai.

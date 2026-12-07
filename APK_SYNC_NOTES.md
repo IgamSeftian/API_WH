@@ -1,0 +1,190 @@
+# Catatan AI: Sinkronisasi API untuk APK ScanWH
+
+Gunakan dokumen ini sebagai kontrak saat menambahkan atau memperbaiki sinkronisasi API di APK. Jangan mengubah nama field atau endpoint tanpa mengubah kontrak server juga.
+
+## Konfigurasi koneksi
+
+- Simpan `baseUrl` dan token di pengaturan APK. Contoh format: `http://192.168.1.10:8080` tanpa slash di akhir.
+- Port standar dari `.env` adalah `8080`. Untuk server lokal yang sedang dijalankan pada port alternatif, gunakan port yang ditampilkan oleh server (saat ini `18080`).
+- `GET /api/health` tidak membutuhkan token. Endpoint lain di bawah `/api` membutuhkan token hanya jika `API_TOKEN` di server diisi.
+- Jika token aktif, kirim header `Authorization: Bearer <token>` pada setiap request API selain health. Jangan menaruh token di URL atau log.
+- APK dan server harus dapat saling menjangkau di jaringan. Jangan hardcode `127.0.0.1` sebagai alamat server di APK; pada HP, alamat itu menunjuk ke HP sendiri.
+- Dokumen panduan ini juga tersedia dari server di `GET /api/apk-sync-notes` sebagai Markdown. Endpoint itu mengikuti autentikasi API jika token diaktifkan.
+
+## Urutan saat mulai sinkronisasi
+
+1. Panggil `GET /api/health`. Respons sukses berisi `ok: true` dan `database: "connected"`. Jika gagal, tetap izinkan pemakaian data lokal dan beri status belum tersinkron.
+2. Panggil `GET /api/container` untuk membaca Container No aktif yang dipilih dari halaman web `/Countainer`.
+3. Gunakan `container.ContainerNo` sebagai nomor container/pallet untuk layar Arrival Check baru. Bila `container` bernilai `null`, minta operator memilih atau mengaktifkan container; jangan mengarang nomor.
+4. Saat layar container dibuka, ambil data server dengan `GET /api/arrival-checks?palletNo=<ContainerNo>&limit=5000`, lalu gabungkan dengan data lokal berdasarkan kunci `(PalletNo, SackNo)`.
+5. Ambil foto terpisah hanya saat diperlukan dengan `GET /api/arrival-checks/:palletNo/:sackNo/photos` agar daftar record tetap ringan.
+
+## Endpoint Container aktif
+
+### Membaca container yang dipakai APK
+
+```http
+GET /api/container
+Accept: application/json
+Authorization: Bearer <token>   # hanya bila API_TOKEN aktif
+```
+
+Contoh respons:
+
+```json
+{
+  "ok": true,
+  "container": {
+    "ContainerNo": "FBIU5663771",
+    "UserID": "operator1",
+    "UpdateTime": "2026-12-07 12:30:00"
+  }
+}
+```
+
+Ketika belum ada container aktif, `container` bernilai `null`. APK hanya perlu GET endpoint ini; pengelolaan daftar dan pemilihan container aktif dilakukan melalui UI web `/Countainer`.
+
+## GET Arrival Check
+
+### Ambil semua karung untuk container aktif
+
+```http
+GET /api/arrival-checks?palletNo=FBIU5663771&limit=5000
+```
+
+Parameter:
+
+- `palletNo`: nomor Container/Pallet, opsional untuk mengambil semua record.
+- `sackNo`: nomor karung 1 sampai 20, opsional.
+- `limit`: maksimum 5000; default 500.
+
+Contoh respons:
+
+```json
+{
+  "ok": true,
+  "count": 1,
+  "records": [
+    {
+      "PalletNo": "FBIU5663771",
+      "SackNo": 1,
+      "UserID": "operator1",
+      "Addtime": "2026-12-07 12:30:00",
+      "UpdateTime": "2026-12-07 12:35:00",
+      "grossKg": 17.9,
+      "ngNetoQty": 12,
+      "ngNetoKg": 12.3,
+      "optionalDefects": { "TNF": { "qty": 1, "kg": 0.1 } }
+    }
+  ]
+}
+```
+
+Field lain untuk Qty/Kg dapat bernilai `null`. `optionalDefects` selalu berupa object; bisa `{}` bila kosong. Foto tidak ikut di response record.
+
+## POST Arrival Check (push/upload record)
+
+Gunakan `POST /api/arrival-checks` untuk membuat record baru atau mengirim perubahan. Ini adalah **upsert** berdasarkan pasangan `(PalletNo, SackNo)`.
+
+```http
+POST /api/arrival-checks
+Content-Type: application/json
+Authorization: Bearer <token>   # hanya bila API_TOKEN aktif
+```
+
+Contoh body:
+
+```json
+{
+  "UserID": "operator1",
+  "records": [
+    {
+      "palletNo": "FBIU5663771",
+      "sackNo": 1,
+      "grossKg": 17.9,
+      "ngNetoQty": 12,
+      "ngNetoKg": 12.3,
+      "ngDrQty": 1,
+      "ngDrKg": 0.4,
+      "UpdateTime": "2026-12-07 12:35:00",
+      "optionalDefects": {
+        "TNF": { "qty": 1, "kg": 0.1 }
+      }
+    }
+  ]
+}
+```
+
+Server menerima nama field PascalCase atau camelCase. Field record utama mencakup `palletNo`, `sackNo`, `UserID`, `Addtime`, `UpdateTime`, `grossKg`, serta pasangan Qty/Kg berikut:
+
+`ngNeto`, `ngMg`, `ngMf`, `ngDr`, `ngWr`, `ngIs`, `ngSc`, `ngCr`, `ngOs`, `ngUs`, `ngNem` — masing-masing memakai akhiran `Qty` dan `Kg` (contoh `ngDrQty`, `ngDrKg`).
+
+Aturan penting untuk sinkronisasi:
+
+- `SackNo` harus integer 1–20. Container/Pallet wajib diisi dan maksimal 11 karakter.
+- POST bersifat snapshot untuk field Qty/Kg tetap. Field yang tidak disertakan akan disimpan sebagai `null`. Karena itu APK harus mengirim **snapshot lengkap** record, bukan hanya field yang berubah.
+- `grossKg` adalah pengecualian: jika tidak dikirim atau bernilai `null`, nilai server yang sudah ada dipertahankan. Kirim angka untuk mengubahnya.
+- `Addtime` tidak berubah saat record di-upsert ulang. `UpdateTime` boleh dikirim dengan format `YYYY-MM-DD HH:mm:ss` atau ISO 8601; bila tidak dikirim, server memakai waktu saat ini.
+- Optional defect dikirim dalam object `optionalDefects`, misalnya `{ "TNF": { "qty": 1, "kg": 0.1 } }`. GET dahulu dan gabungkan perubahan lokal dengan object dari server sebelum mengirim. API saat ini bisa menambah/memperbarui optional defect, tetapi belum menyediakan penghapusan satu optional defect dari server; jangan menganggap key yang tidak dikirim otomatis terhapus.
+- Server belum melakukan pemeriksaan konflik versi. Bila ada edit dari beberapa perangkat, lakukan GET terbaru, gabungkan dengan edit lokal berdasarkan `(PalletNo, SackNo)`, lalu POST snapshot lengkap. Jangan menimpa data server dengan cache lama tanpa merge.
+- Respons sukses berisi `ok: true`, `count`, `affectedRows`, `optionalDefects`, dan `optionalAffectedRows`.
+
+## POST foto
+
+Kirim foto lewat endpoint terpisah setelah foto tersedia di perangkat. Satu item foto diidentifikasi oleh `(PalletNo, SackNo, Type)`; upload ulang dengan kunci sama mengganti foto tersebut.
+
+```http
+POST /api/arrival-checks/photos
+Content-Type: application/json
+Authorization: Bearer <token>   # hanya bila API_TOKEN aktif
+```
+
+Contoh body:
+
+```json
+{
+  "UserID": "operator1",
+  "photos": [
+    {
+      "PalletNo": "FBIU5663771",
+      "SackNo": 1,
+      "Type": "Arrival",
+      "Mime": "image/jpeg",
+      "Base64": "/9j/4AAQSkZJRgABAQ..."
+    }
+  ]
+}
+```
+
+`Mime` yang didukung: `image/jpeg`, `image/png`, `image/webp`. `Type` hanya boleh huruf, angka, `_`, `-` dan panjang 1–32 karakter. Batas default ukuran foto setelah decode adalah 8 MB per foto. Server juga menerima Data URL di field Base64, tetapi lebih baik APK mengirim Base64 tanpa prefix dan mengisi `Mime`.
+
+Respons sukses berisi `ok: true`, `count`, dan `affectedRows`. Foto dapat dibaca kembali dari `GET /api/arrival-checks/:palletNo/:sackNo/photos`, yang mengembalikan array foto dengan `Type`, `Mime`, `Base64`, dan `UpdateTime`.
+
+## Perilaku offline dan antrean
+
+- Simpan perubahan lokal segera; jangan menunggu jaringan sebelum menyimpan hasil input operator.
+- Catat item yang belum terkirim dalam antrean lokal, termasuk record dan foto terkait. Kirim ulang saat jaringan tersedia atau saat pengguna menekan sinkronisasi.
+- Hapus item antrean hanya setelah server mengembalikan respons sukses. Pada timeout, pertahankan antrean karena server mungkin sudah menerima request.
+- Karena endpoint POST adalah upsert, retry record dengan kunci yang sama aman. Foto dengan `(PalletNo, SackNo, Type)` yang sama juga menggantikan versi sebelumnya.
+- Tampilkan status sinkronisasi dengan jelas: tersimpan lokal, sedang mengirim, berhasil, atau gagal dan akan dicoba lagi.
+- Jangan menganggap HTTP 200 saja cukup bila JSON berisi `ok: false`; cek status HTTP dan `ok`.
+
+## Penanganan error
+
+- `400`: payload/field tidak valid. Tampilkan pesan `error`; jangan retry otomatis sebelum payload diperbaiki.
+- `401`: token kosong atau salah saat server mewajibkan autentikasi. Minta operator/admin memperbaiki token di pengaturan.
+- `404`: record/container yang diminta tidak ditemukan. Untuk GET satu record ini bukan gangguan jaringan.
+- `409`: nomor container sudah terdaftar pada CRUD web.
+- `5xx`, timeout, atau tidak ada koneksi: pertahankan data lokal dan jadwalkan retry.
+
+## Checklist implementasi APK
+
+- [ ] Pengaturan dapat menyimpan URL API dan token.
+- [ ] Health check dijalankan tanpa token; request lainnya menyertakan Bearer token saat tersedia.
+- [ ] APK membaca container aktif dari `GET /api/container` dan menangani `container: null`.
+- [ ] Data awal diambil dari GET sebelum merge; record dicocokkan dengan `(PalletNo, SackNo)`.
+- [ ] Push record mengirim seluruh snapshot Qty/Kg dan optional defect, serta menjaga `grossKg`.
+- [ ] Foto dikirim ke endpoint foto terpisah dengan MIME yang benar.
+- [ ] Data lokal/antrean tetap aman saat offline, timeout, atau HTTP error.
+- [ ] Pesan error server dibaca dari properti `error`.
+

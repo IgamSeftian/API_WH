@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ScanWH — Data Arrival Check</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>Data Arrival Check</h1>
+      <p class="subtitle">ScanWH API &middot; database OPRATION</p>
+    </div>
+    <div class="topbar-actions">
+      <a class="page-link" href="/Countainer">Kelola Container</a>
+      <span id="status" class="status status--loading">Menghubungkan…</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="card container-card">
+      <div class="card-head">
+        <h2>Container No</h2>
+        <span id="containerStatus" class="summary">Memuat…</span>
+      </div>
+      <form id="containerForm" class="filters">
+        <label>
+          Container No
+          <input id="containerNoInput" name="containerNo" type="text" placeholder="FBIU5663771"
+                 maxlength="11" autocomplete="off" spellcheck="false" required>
+        </label>
+        <label>
+          User
+          <input id="containerUser" name="containerUser" type="text" placeholder="nama operator"
+                 maxlength="100" autocomplete="off" required>
+        </label>
+        <div class="actions">
+          <button type="submit" class="btn btn--primary" id="containerSave">Simpan</button>
+          <button type="button" class="btn btn--danger" id="containerDelete" hidden>Hapus Container Aktif</button>
+        </div>
+      </form>
+      <p class="summary container-hint">
+        Container No ini disimpan di server dan dibaca aplikasi ScanWH di HP
+        (<code>GET /api/container</code>) sebagai nomor container yang sedang aktif.
+      </p>
+    </section>
+
+    <section class="card toolbar">
+      <form id="filterForm" class="filters">
+        <label>
+          Container No
+          <input id="palletNo" name="palletNo" type="text" placeholder="FBIU5663771" maxlength="11" autocomplete="off">
+        </label>
+        <label>
+          Karung
+          <input id="sackNo" name="sackNo" type="number" placeholder="1-20" min="1" max="20">
+        </label>
+        <label>
+          Limit
+          <input id="limit" name="limit" type="number" value="500" min="1" max="5000">
+        </label>
+        <div class="actions">
+          <button type="submit" class="btn btn--primary">Tampilkan</button>
+          <button type="reset" class="btn" id="resetBtn">Reset</button>
+        </div>
+      </form>
+      <label class="auto-refresh">
+        <input id="autoRefresh" type="checkbox">
+        Muat ulang otomatis tiap 10 detik
+      </label>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Daftar Data</h2>
+        <span id="summary" class="summary">Memuat…</span>
+      </div>
+      <div class="table-wrap">
+        <table id="dataGrid">
+          <thead></thead>
+          <tbody></tbody>
+        </table>
+        <p id="gridEmpty" class="empty" hidden>Belum ada data. Data akan muncul setelah aplikasi ScanWH mengirim Arrival Check.</p>
+      </div>
+    </section>
+
+    <section class="card" id="photoPanel">
+      <div class="card-head">
+        <h2 id="photoTitle">Foto</h2>
+        <span id="photoSummary" class="summary">Pilih satu baris data untuk melihat foto.</span>
+      </div>
+      <div id="photoGrid" class="photo-grid"></div>
+      <p id="photoEmpty" class="empty" hidden>Tidak ada foto untuk container/karung ini.</p>
+    </section>
+
+    <div id="overlay" class="overlay" hidden>
+      <figure>
+        <img id="overlayImage" src="" alt="">
+        <figcaption id="overlayCaption"></figcaption>
+      </figure>
+    </div>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kelola Nomor Container · ScanWH</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/container.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>Kelola Nomor Container</h1>
+      <p class="subtitle">Tambah, ubah, hapus, dan pilih container aktif untuk ScanWH</p>
+    </div>
+    <a class="btn back-link" href="/">Kembali ke Data</a>
+  </header>
+  <main>
+    <section class="card container-card">
+      <div class="card-head">
+        <h2 id="formTitle">Tambah Container</h2>
+        <span id="activeLabel" class="summary">Memuat container aktif…</span>
+      </div>
+      <form id="containerForm" class="container-form">
+        <label>Nomor Container
+          <input id="containerNo" name="containerNo" type="text" maxlength="11" placeholder="FBIU5663771" autocomplete="off" required>
+        </label>
+        <label>User / Operator
+          <input id="userId" name="userId" type="text" maxlength="100" placeholder="Nama operator" autocomplete="off" required>
+        </label>
+        <div class="actions">
+          <button id="saveButton" class="btn btn--primary" type="submit">Tambah</button>
+          <button id="cancelButton" class="btn" type="button" hidden>Batal</button>
+        </div>
+      </form>
+      <p id="message" class="form-message" role="status" aria-live="polite"></p>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Daftar Container</h2>
+        <div class="list-tools">
+          <span id="countLabel" class="summary">Memuat…</span>
+          <button id="refreshButton" class="btn" type="button">Muat Ulang</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Nomor Container</th><th>User</th><th>Dibuat</th><th>Diperbarui</th><th>Status</th><th>Aksi</th></tr></thead>
+          <tbody id="containerRows"></tbody>
+        </table>
+        <p id="emptyState" class="empty" hidden>Belum ada container. Tambahkan melalui form di atas.</p>
+      </div>
+    </section>
+  </main>
+  <script src="/container.js"></script>
+</body>
+</html>
