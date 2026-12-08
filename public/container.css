@@ -8,6 +8,7 @@
 .form-message.success { color: var(--ok); }
 .form-message.error { color: var(--danger); }
 .active-badge { display: inline-block; padding: 4px 9px; border-radius: 999px; background: #dcfce7; color: var(--ok); font-size: 12px; font-weight: 700; }
+.pending-badge { display: inline-block; padding: 4px 9px; border-radius: 999px; background: #fef3c7; color: #b45309; font-size: 12px; font-weight: 700; }
 .row-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .row-actions .btn { padding: 6px 9px; font-size: 12px; }
 .btn--danger { border-color: #fecaca; color: var(--danger); }

@@ -55,8 +55,8 @@ Semua nilai dibaca dari `.env` di root project (bukan hardcode di kode):
 | `DB_PASSWORD` | (kosong) | Password MySQL |
 | `DB_NAME` | scanwh | Nama database |
 | `DB_POOL_SIZE` | 10 | Opsional, connection limit |
-| `PALLET_LIST_TABLE` | `Arrival_Check_Tmp` | Tabel sumber GET `/api/listing-pallets` |
-| `PALLET_LIST_COLUMN` | `PalletNo` | Kolom sumber daftar pallet |
+| `PALLET_LIST_TABLE` | `Containers` | Tabel sumber GET `/api/listing-pallets` (wajib punya kolom `IsArrivalCheck`) |
+| `PALLET_LIST_COLUMN` | `ContainerNo` | Kolom sumber daftar container |
 | `API_TOKEN` | (kosong) | Jika diisi, semua `/api/*` (kecuali health) wajib token |
 | `PHOTO_MAX_BYTES` | 8388608 | Batas 1 foto setelah base64 di-decode |
 | `BODY_LIMIT` | 40mb | Batas payload JSON |
@@ -78,6 +78,16 @@ database `OPRATION`. Password hanya ada di `.env` — jangan tulis di dokumen/ko
 `Arrival_Check_Optional_Defects` — PK (`PalletNo`, `SackNo`, `DefectName`)
 - `Qty` INT NULL, `Kg` DECIMAL(10,2) NULL, `UserID`, `UpdateTime`
 
+`Containers` — PK (`ContainerNo`)
+- `UserID`, `IsArrivalCheck` TINYINT(1) DEFAULT 0, `Addtime`, `UpdateTime`
+- Migrasi startup menambah kolom `IsArrivalCheck` bila tabel lama belum memilikinya.
+
+`Container_Active` — satu baris container aktif (`Id` = 1) yang dibaca APK.
+
+`Pallet_Listing` — PK (`PalletNo`)
+- Daftar container yang dikirim APK lewat `POST /api/listing-pallets`; `UserID`, `UpdateTime`.
+- Ikut digabungkan pada `GET /api/listing-pallets` (tetap disaring `IsArrivalCheck = 0`).
+
 Pool memakai `dateStrings: true` supaya DATETIME dikembalikan sebagai string
 `YYYY-MM-DD HH:mm:ss` (konsisten dengan payload ekspor aplikasi).
 
@@ -90,13 +100,22 @@ Jika `API_TOKEN` diisi: header `Authorization: Bearer <token>` atau `x-api-token
 | GET | `/api/health` | Cek server + koneksi DB (tanpa token) |
 | POST | `/api/arrival-checks` | Upsert satu/banyak record (`{ UserID, records: [...] }`) |
 | POST | `/api/arrival-checks/photos` | Upsert foto (`{ UserID, photos: [{ PalletNo, SackNo, Type, Mime, Base64 }] }`) |
-| GET | `/api/arrival-checks?palletNo=&sackNo=&limit=` | Daftar record (limit 1..5000, default 500) |
-| GET | `/api/listing-pallets` | Daftar string pallet unik, normalisasi trim/uppercase |
+| GET | `/api/arrival-checks?palletNo=&sackNo=&limit=&offset=&updatedSince=` | Daftar record (limit 1..5000, default 500; `updatedSince` filter `UpdateTime >=`) |
+| GET | `/api/listing-pallets` | Gabungan master list + `Pallet_Listing` dengan `IsArrivalCheck = 0`, unik, trim/uppercase |
+| POST | `/api/listing-pallets` | Upsert daftar container dari APK ke `Pallet_Listing` (`{ UserID, pallets: [...] }`) |
 | GET | `/api/arrival-checks/:palletNo/:sackNo` | Satu record |
 | GET | `/api/arrival-checks/:palletNo/:sackNo/photos` | Foto milik record (Type, Mime, Base64, UpdateTime) |
 | GET | `/api/arrival-checks/:palletNo/:sackNo/optional-defects` | Optional defect milik record |
 | GET | `/api/pallets` | Daftar palet + jumlah karung |
 | GET | `/` | Halaman data (static dari `public/`) |
+
+### Penanda IsArrivalCheck
+
+`Containers.IsArrivalCheck` menjadi 1 saat APK mengirim data Standard
+(`ngNetoQty` dan `ngNetoKg` terisi) lewat `POST /api/arrival-checks`.
+`GET /api/listing-pallets` hanya mengirim container yang masih 0 (baik dari master list
+maupun `Pallet_Listing`), sehingga APK tidak menerima container yang sudah arrival check. Halaman `/Countainer` menampilkan status
+ini per container.
 
 ### Panduan GET, push (POST), dan CRUD melalui UI
 
@@ -195,7 +214,7 @@ memuat data.
 - `UpdateTime`/`Addtime`: format `YYYY-MM-DD HH:mm:ss` atau ISO `T`; default sekarang.
   `Addtime` tidak ikut di-update saat upsert ulang.
 - Nama optional defect: maks 64 karakter, hanya `A-Za-z0-9 ._-/&()`, wajib.
-- Foto: `Type` `[A-Za-z0-9_-]{1,32}`, Mime hanya `image/jpeg|png|webp`,
+- Foto: `Type` 1..64 karakter `[A-Za-z0-9 ._\-/&()]` (boleh nama optional defect), Mime hanya `image/jpeg|png|webp`,
   Base64 valid, ukuran <= `PHOTO_MAX_BYTES`.
 - Input PascalCase dan camelCase sama-sama diterima.
 - POST adalah snapshot penuh untuk kolom Qty/KG lama: field yang tidak dikirim diubah menjadi `NULL`. `grossKg` aman dipertahankan bila tidak dikirim atau `null`, dan hanya berubah jika diberi angka. Tidak ada cek konflik versi; untuk HP 2 lakukan GET, gabungkan data lokal, lalu POST lengkap dengan Berat Awal.

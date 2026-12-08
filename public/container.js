@@ -51,6 +51,7 @@ function render() {
       <td>${escapeHtml(item.UserID)}</td>
       <td>${escapeHtml(item.Addtime || '—')}</td>
       <td>${escapeHtml(item.UpdateTime || '—')}</td>
+      <td>${Number(item.IsArrivalCheck) === 1 ? '<span class="active-badge">Sudah</span>' : '<span class="pending-badge">Belum</span>'}</td>
       <td>${isActive ? '<span class="active-badge">Aktif</span>' : '—'}</td>
       <td><div class="row-actions">
         <button type="button" class="btn" data-action="edit" data-no="${number}">Edit</button>

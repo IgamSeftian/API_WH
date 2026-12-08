@@ -44,6 +44,38 @@ Contoh respons:
 
 Ketika belum ada container aktif, `container` bernilai `null`. APK hanya perlu GET endpoint ini; pengelolaan daftar dan pemilihan container aktif dilakukan melalui UI web `/Countainer`.
 
+## Daftar container yang belum arrival check
+
+```http
+GET /api/listing-pallets
+Accept: application/json
+Authorization: Bearer <token>   # hanya bila API_TOKEN aktif
+```
+
+Contoh respons:
+
+```json
+{ "ok": true, "count": 2, "pallets": ["FBIU5663771", "SEGU9064540"] }
+```
+
+`pallets` berisi string (bukan objek). Server menggabungkan master list
+(`PALLET_LIST_TABLE`/`PALLET_LIST_COLUMN`) dengan tabel `Pallet_Listing`, lalu hanya
+mengirim container dengan `IsArrivalCheck = false`. Setelah APK mengirim data Standard
+(`ngNetoQty` dan `ngNetoKg` terisi) lewat `POST /api/arrival-checks`, container tersebut
+ditandai `IsArrivalCheck = true` dan tidak muncul lagi di daftar ini.
+
+APK juga dapat mengirim daftar container lokalnya:
+
+```http
+POST /api/listing-pallets
+Content-Type: application/json
+
+{ "UserID": "igam", "pallets": ["FBIU5663771", "SEGU9064540"] }
+```
+
+Server melakukan upsert ke `Pallet_Listing` dan merespons
+`{ "ok": true, "count": n, "affectedRows": n }`.
+
 ## GET Arrival Check
 
 ### Ambil semua karung untuk container aktif
@@ -57,6 +89,8 @@ Parameter:
 - `palletNo`: nomor Container/Pallet, opsional untuk mengambil semua record.
 - `sackNo`: nomor karung 1 sampai 20, opsional.
 - `limit`: maksimum 5000; default 500.
+- `offset`: untuk paging, default 0.
+- `updatedSince`: format `YYYY-MM-DD HH:mm:ss` atau ISO 8601; hanya record dengan `UpdateTime >=` nilai ini.
 
 Contoh respons:
 
@@ -156,7 +190,7 @@ Contoh body:
 }
 ```
 
-`Mime` yang didukung: `image/jpeg`, `image/png`, `image/webp`. `Type` hanya boleh huruf, angka, `_`, `-` dan panjang 1–32 karakter. Batas default ukuran foto setelah decode adalah 8 MB per foto. Server juga menerima Data URL di field Base64, tetapi lebih baik APK mengirim Base64 tanpa prefix dan mengisi `Mime`.
+`Mime` yang didukung: `image/jpeg`, `image/png`, `image/webp`. `Type` panjang 1–64 karakter dan boleh berisi huruf, angka, spasi, `.`, `_`, `-`, `/`, `&`, `(`, `)` (mis. `awal`, `neto`, `mg`, atau nama optional defect `TNF`). Batas default ukuran foto setelah decode adalah 8 MB per foto. Server juga menerima Data URL di field Base64, tetapi lebih baik APK mengirim Base64 tanpa prefix dan mengisi `Mime`.
 
 Respons sukses berisi `ok: true`, `count`, dan `affectedRows`. Foto dapat dibaca kembali dari `GET /api/arrival-checks/:palletNo/:sackNo/photos`, yang mengembalikan array foto dengan `Type`, `Mime`, `Base64`, dan `UpdateTime`.
 

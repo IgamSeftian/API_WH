@@ -12,8 +12,9 @@ module.exports = {
   bodyLimit: env.BODY_LIMIT || '40mb',
   // Batas ukuran satu foto setelah base64 di-decode.
   photoMaxBytes: Number(env.PHOTO_MAX_BYTES || 8 * 1024 * 1024),
-  palletListTable: env.PALLET_LIST_TABLE || 'Arrival_Check_Tmp',
-  palletListColumn: env.PALLET_LIST_COLUMN || 'PalletNo',
+  // Sumber GET /api/listing-pallets; tabel ini wajib punya kolom IsArrivalCheck.
+  palletListTable: env.PALLET_LIST_TABLE || 'Containers',
+  palletListColumn: env.PALLET_LIST_COLUMN || 'ContainerNo',
   db: {
     host: env.DB_HOST || '127.0.0.1',
     port: Number(env.DB_PORT || 3306),

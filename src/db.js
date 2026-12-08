@@ -41,7 +41,7 @@ const CREATE_PHOTOS_TABLE = `
 CREATE TABLE IF NOT EXISTS \`Arrival_Check_Photos\` (
   \`PalletNo\` VARCHAR(11) NOT NULL,
   \`SackNo\` TINYINT UNSIGNED NOT NULL,
-  \`Type\` VARCHAR(32) NOT NULL,
+  \`Type\` VARCHAR(64) NOT NULL,
   \`Mime\` VARCHAR(32) NOT NULL,
   \`Base64\` LONGTEXT NOT NULL,
   \`UserID\` VARCHAR(100) NOT NULL,
@@ -72,10 +72,21 @@ CREATE TABLE IF NOT EXISTS \`Container_Active\` (
   PRIMARY KEY (\`Id\`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`;
 
+// Daftar container yang dikirim APK (POST /api/listing-pallets) dan ikut
+// digabungkan pada GET /api/listing-pallets.
+const CREATE_PALLET_LISTING_TABLE = `
+CREATE TABLE IF NOT EXISTS \`Pallet_Listing\` (
+  \`PalletNo\` VARCHAR(11) NOT NULL,
+  \`UserID\` VARCHAR(100) NOT NULL,
+  \`UpdateTime\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (\`PalletNo\`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`;
+
 const CREATE_CONTAINERS_TABLE = `
 CREATE TABLE IF NOT EXISTS \`Containers\` (
   \`ContainerNo\` VARCHAR(11) NOT NULL,
   \`UserID\` VARCHAR(100) NOT NULL,
+  \`IsArrivalCheck\` TINYINT(1) NOT NULL DEFAULT 0,
   \`Addtime\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   \`UpdateTime\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (\`ContainerNo\`)
@@ -87,6 +98,25 @@ async function initSchema() {
   await pool.query(CREATE_OPTIONAL_DEFECTS_TABLE);
   await pool.query(CREATE_CONTAINER_TABLE);
   await pool.query(CREATE_CONTAINERS_TABLE);
+  await pool.query(CREATE_PALLET_LISTING_TABLE);
+  // Database lama mungkin belum punya kolom IsArrivalCheck; CREATE TABLE tidak mengubah tabel yang sudah ada.
+  const [isArrivalCheckColumns] = await pool.query(
+    'SHOW COLUMNS FROM `Containers` LIKE ?',
+    ['IsArrivalCheck'],
+  );
+  if (isArrivalCheckColumns.length === 0) {
+    await pool.query(
+      'ALTER TABLE `Containers` ADD COLUMN `IsArrivalCheck` TINYINT(1) NOT NULL DEFAULT 0 AFTER `UserID`',
+    );
+  }
+  // Type foto bisa berupa nama optional defect (maks 64 karakter).
+  const [photoTypeColumns] = await pool.query(
+    'SHOW COLUMNS FROM `Arrival_Check_Photos` LIKE ?',
+    ['Type'],
+  );
+  if (photoTypeColumns.length && String(photoTypeColumns[0].Type).toLowerCase() !== 'varchar(64)') {
+    await pool.query('ALTER TABLE `Arrival_Check_Photos` MODIFY COLUMN `Type` VARCHAR(64) NOT NULL');
+  }
   await pool.query(
     'INSERT IGNORE INTO `Containers` (`ContainerNo`, `UserID`, `Addtime`, `UpdateTime`) '
     + 'SELECT `ContainerNo`, `UserID`, `UpdateTime`, `UpdateTime` FROM `Container_Active` WHERE `Id` = 1',

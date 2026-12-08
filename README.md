@@ -34,8 +34,9 @@ Semua endpoint mengembalikan JSON. Jika `API_TOKEN` diisi, sertakan header
 | GET | `/api/apk-sync-notes` | Dokumen Markdown panduan sinkronisasi untuk APK. |
 | POST | `/api/arrival-checks` | Upsert satu/banyak record. Body: `{ "UserID": "igam", "records": [...] }`. |
 | POST | `/api/arrival-checks/photos` | Upsert foto. Body: `{ "UserID": "igam", "photos": [{ "PalletNo", "SackNo", "Type", "Mime", "Base64" }] }`. |
-| GET | `/api/arrival-checks?palletNo=&sackNo=&limit=` | Daftar record. |
-| GET | `/api/listing-pallets` | Daftar nomor pallet unik dari PALLET_LIST_TABLE/COLUMN. |
+| GET | `/api/arrival-checks?palletNo=&sackNo=&limit=&offset=&updatedSince=` | Daftar record (paging & filter waktu opsional). |
+| GET | `/api/listing-pallets` | Gabungan master list + `Pallet_Listing` dengan `IsArrivalCheck = 0`. |
+| POST | `/api/listing-pallets` | Upsert daftar container dari APK ke `Pallet_Listing`. Body: `{ "UserID": "igam", "pallets": [...] }`. |
 | GET | `/api/arrival-checks/:palletNo/:sackNo` | Satu record. |
 | GET | `/api/arrival-checks/:palletNo/:sackNo/photos` | Foto milik record (Base64). |
 | GET | `/api/pallets` | Daftar palet dan jumlah karung di database. |
@@ -68,7 +69,7 @@ Field record yang diterima sama dengan payload ekspor JSON ScanWH:
 `ngUsQty`, `ngUsKg`, `ngNemQty`, `ngNemKg`, `UserID`, `Addtime`, `UpdateTime`.
 Nama PascalCase (`PalletNo`, `SackNo`) juga diterima. Field Qty/KG yang tidak dikirim dianggap `NULL` (snapshot penuh, untuk kompatibilitas APK lama). `grossKg` yang tidak dikirim atau `null` mempertahankan nilai server; kirim angka untuk mengubahnya. `Addtime` tidak berubah saat record di-upsert ulang. POST tidak melakukan deteksi konflik versi, jadi APK lintas perangkat perlu GET dahulu lalu mengirim snapshot lengkap beserta `grossKg`.
 
-GET daftar record menyertakan `optionalDefects` sebagai object `{ nama: { qty, kg } }` (kosong bila tidak ada), dan tetap membatasi hasil maksimum 5000 dengan urutan `PalletNo`, `SackNo`. Satu record GET juga menyertakan field tersebut. Daftar pallet dinormalisasi trim/uppercase dan duplikat dihapus; atur sumbernya melalui `PALLET_LIST_TABLE` dan `PALLET_LIST_COLUMN` di `.env`.
+GET daftar record menyertakan `optionalDefects` sebagai object `{ nama: { qty, kg } }` (kosong bila tidak ada), dan tetap membatasi hasil maksimum 5000 dengan urutan `PalletNo`, `SackNo`. Satu record GET juga menyertakan field tersebut. Daftar pallet dinormalisasi trim/uppercase dan duplikat dihapus; sumber master diatur melalui `PALLET_LIST_TABLE` dan `PALLET_LIST_COLUMN` di `.env`, digabung dengan isi `Pallet_Listing` (hasil `POST /api/listing-pallets` dari APK). `Containers.IsArrivalCheck` otomatis menjadi 1 saat APK mengirim data Standard (`ngNetoQty` dan `ngNetoKg`), dan `GET /api/listing-pallets` hanya mengirim container yang masih bernilai 0.
 
 ### Verifikasi sinkronisasi dua perangkat
 

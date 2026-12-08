@@ -165,16 +165,23 @@ function validateDefectName(value) {
   return name;
 }
 
+function validatePhotoType(value) {
+  const type = String(value ?? '').trim();
+  if (!type) throw new ValidationError('Type foto wajib diisi');
+  if (type.length > 64) throw new ValidationError(`Type foto maksimal 64 karakter: ${type}`);
+  if (!/^[A-Za-z0-9 ._\-/&()]+$/.test(type)) {
+    throw new ValidationError(`Type foto tidak valid: ${type}`);
+  }
+  return type;
+}
+
 function normalizePhoto(input, fallbackUserId) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new ValidationError('Foto harus berupa objek');
   }
   const userId = String(pick(input, 'UserID', 'userId') ?? fallbackUserId ?? '').trim();
   if (!userId) throw new ValidationError('UserID wajib diisi');
-  const type = String(pick(input, 'Type', 'type') ?? '').trim();
-  if (!/^[a-zA-Z0-9_-]{1,32}$/.test(type)) {
-    throw new ValidationError(`Type foto tidak valid: ${type}`);
-  }
+  const type = validatePhotoType(pick(input, 'Type', 'type'));
   let raw = String(pick(input, 'Base64', 'base64', 'data') ?? '').trim();
   let mime = String(pick(input, 'Mime', 'mime') ?? '').trim().toLowerCase();
   if (raw.startsWith('data:')) {
@@ -274,6 +281,21 @@ async function upsertPhotos(photos) {
   return result.affectedRows;
 }
 
+// APK mengirim Standard (ngNetoQty dan ngNetoKg); container ditandai sudah arrival check
+// agar tidak dikirim lagi ke APK lewat GET /api/listing-pallets.
+async function markContainersArrivalChecked(palletNos) {
+  const pallets = [...new Set(
+    palletNos.map((value) => String(value ?? '').trim().toUpperCase()).filter(Boolean),
+  )];
+  if (pallets.length === 0) return 0;
+  const placeholders = pallets.map(() => '?').join(', ');
+  const [result] = await pool.query(
+    `UPDATE \`Containers\` SET \`IsArrivalCheck\` = 1 WHERE \`ContainerNo\` IN (${placeholders})`,
+    pallets,
+  );
+  return result.affectedRows;
+}
+
 function auth(req, res, next) {
   if (!config.apiToken) return next();
   const header = req.get('authorization') || '';
@@ -327,6 +349,12 @@ app.post('/api/arrival-checks', async (req, res, next) => {
     const optionalDefects = list.flatMap((item, index) => normalizeOptionalDefects(item, records[index]));
     const affected = await upsertRecords(records);
     const optionalAffected = await upsertOptionalDefects(optionalDefects);
+    // Standard sudah diinput (ngNetoQty dan ngNetoKg); container tidak perlu ditarik APK lagi.
+    await markContainersArrivalChecked(
+      records
+        .filter((record) => record.ngNetoQty !== null && record.ngNetoKg !== null)
+        .map((record) => record.PalletNo),
+    );
     res.json({
       ok: true,
       count: records.length,
@@ -367,11 +395,17 @@ app.get('/api/arrival-checks', async (req, res, next) => {
       filters.push('`SackNo` = ?');
       values.push(validateSackNo(req.query.sackNo));
     }
+    // Untuk tarik data bertahap (mis. Berat Awal seluruh container) tanpa memuat ulang semua record.
+    if (req.query.updatedSince) {
+      filters.push('`UpdateTime` >= ?');
+      values.push(mysqlDateTime(req.query.updatedSince));
+    }
     const limit = Math.min(Math.max(Number(req.query.limit) || 500, 1), 5000);
+    const offset = Math.min(Math.max(Math.floor(Number(req.query.offset) || 0), 0), 1000000);
     const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
     const [rows] = await pool.query(
-      `SELECT * FROM \`Arrival_Check_Tmp\` ${where} ORDER BY \`PalletNo\`, \`SackNo\` LIMIT ?`,
-      [...values, limit],
+      `SELECT * FROM \`Arrival_Check_Tmp\` ${where} ORDER BY \`PalletNo\`, \`SackNo\` LIMIT ? OFFSET ?`,
+      [...values, limit, offset],
     );
     res.json({ ok: true, count: rows.length, records: await attachOptionalDefects(rows) });
   } catch (error) {
@@ -480,7 +514,7 @@ app.delete('/api/container', async (req, res, next) => {
 app.get('/api/containers', async (req, res, next) => {
   try {
     const [containers] = await pool.query(
-      'SELECT `ContainerNo`, `UserID`, `Addtime`, `UpdateTime` FROM `Containers` ORDER BY `UpdateTime` DESC, `ContainerNo`',
+      'SELECT `ContainerNo`, `UserID`, `IsArrivalCheck`, `Addtime`, `UpdateTime` FROM `Containers` ORDER BY `UpdateTime` DESC, `ContainerNo`',
     );
     const active = await getActiveContainer();
     res.json({ ok: true, count: containers.length, containers, active });
@@ -504,7 +538,7 @@ app.post('/api/containers', async (req, res, next) => {
       }
       throw error;
     }
-    const [rows] = await pool.query('SELECT `ContainerNo`, `UserID`, `Addtime`, `UpdateTime` FROM `Containers` WHERE `ContainerNo` = ?', [containerNo]);
+    const [rows] = await pool.query('SELECT `ContainerNo`, `UserID`, `IsArrivalCheck`, `Addtime`, `UpdateTime` FROM `Containers` WHERE `ContainerNo` = ?', [containerNo]);
     return res.status(201).json({ ok: true, container: rows[0] });
   } catch (error) {
     return next(error);
@@ -537,7 +571,7 @@ app.put('/api/containers/:containerNo', async (req, res, next) => {
     if (oldNo !== containerNo) {
       await pool.query('UPDATE `Container_Active` SET `ContainerNo` = ?, `UserID` = ?, `UpdateTime` = CURRENT_TIMESTAMP WHERE `Id` = 1 AND `ContainerNo` = ?', [containerNo, userId, oldNo]);
     }
-    const [rows] = await pool.query('SELECT `ContainerNo`, `UserID`, `Addtime`, `UpdateTime` FROM `Containers` WHERE `ContainerNo` = ?', [containerNo]);
+    const [rows] = await pool.query('SELECT `ContainerNo`, `UserID`, `IsArrivalCheck`, `Addtime`, `UpdateTime` FROM `Containers` WHERE `ContainerNo` = ?', [containerNo]);
     return res.json({ ok: true, container: rows[0] });
   } catch (error) {
     return next(error);
@@ -594,13 +628,53 @@ app.get('/api/pallets', async (req, res, next) => {
   }
 });
 
+// Daftar container untuk APK: master list + daftar yang dikirim APK (Pallet_Listing),
+// hanya yang IsArrivalCheck = false.
 app.get('/api/listing-pallets', async (req, res, next) => {
   try {
     const table = sqlIdentifier(config.palletListTable, 'PALLET_LIST_TABLE');
     const column = sqlIdentifier(config.palletListColumn, 'PALLET_LIST_COLUMN');
-    const [rows] = await pool.query(`SELECT ${column} AS pallet FROM ${table} WHERE ${column} IS NOT NULL`);
-    const pallets = [...new Set(rows.map((row) => String(row.pallet ?? '').trim().toUpperCase()).filter(Boolean))].sort();
+    const [masterRows] = await pool.query(
+      `SELECT DISTINCT ${column} AS pallet FROM ${table} `
+      + `WHERE ${column} IS NOT NULL AND ${column} <> '' AND \`IsArrivalCheck\` = 0`,
+    );
+    const [pushedRows] = await pool.query(
+      'SELECT p.`PalletNo` AS pallet FROM `Pallet_Listing` p '
+      + 'LEFT JOIN `Containers` c ON c.`ContainerNo` = p.`PalletNo` '
+      + 'WHERE c.`ContainerNo` IS NULL OR c.`IsArrivalCheck` = 0',
+    );
+    const pallets = [...new Set(
+      [...masterRows, ...pushedRows]
+        .map((row) => String(row.pallet ?? '').trim().toUpperCase())
+        .filter(Boolean),
+    )].sort();
     res.json({ ok: true, count: pallets.length, pallets });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Daftar container dari APK (upsert ke Pallet_Listing).
+app.post('/api/listing-pallets', async (req, res, next) => {
+  try {
+    const body = req.body || {};
+    const list = Array.isArray(body) ? body : body.pallets;
+    if (!Array.isArray(list) || list.length === 0) {
+      throw new ValidationError('pallets tidak boleh kosong');
+    }
+    const userId = String(pick(body, 'UserID', 'userId') ?? '').trim();
+    if (!userId) throw new ValidationError('UserID wajib diisi');
+    if (userId.length > 100) throw new ValidationError('UserID maksimal 100 karakter');
+    const pallets = [...new Set(list.map(validatePalletNo))];
+    const placeholders = pallets.map(() => '(?, ?)').join(', ');
+    const values = pallets.flatMap((palletNo) => [palletNo, userId]);
+    const [result] = await pool.query(
+      'INSERT INTO `Pallet_Listing` (`PalletNo`, `UserID`) VALUES '
+      + `${placeholders} ON DUPLICATE KEY UPDATE `
+      + '`UserID`=VALUES(`UserID`), `UpdateTime`=CURRENT_TIMESTAMP',
+      values,
+    );
+    res.json({ ok: true, count: pallets.length, affectedRows: result.affectedRows });
   } catch (error) {
     next(error);
   }
