@@ -37,12 +37,28 @@ Contoh respons:
   "container": {
     "ContainerNo": "FBIU5663771",
     "UserID": "operator1",
+    "IsActive": 1,
+    "IsArrivalCheck": 0,
     "UpdateTime": "2026-12-07 12:30:00"
-  }
+  },
+  "containers": [
+    {
+      "ContainerNo": "FBIU5663771",
+      "UserID": "operator1",
+      "IsActive": 1,
+      "IsArrivalCheck": 0,
+      "UpdateTime": "2026-12-07 12:30:00"
+    }
+  ]
 }
 ```
 
-Ketika belum ada container aktif, `container` bernilai `null`. APK hanya perlu GET endpoint ini; pengelolaan daftar dan pemilihan container aktif dilakukan melalui UI web `/Countainer`.
+Bisa ada lebih dari satu container aktif. `container` tetap berisi yang pertama
+(kompatibel dengan APK lama) dan `containers` berisi semua yang aktif
+(`IsActive = 1`). Ketika belum ada container aktif, keduanya kosong
+(`container: null`, `containers: []`). APK hanya perlu GET endpoint ini;
+pengelolaan daftar dan pemilihan container aktif dilakukan melalui UI web
+`/api/container` di browser.
 
 ## Daftar container yang belum arrival check
 
@@ -60,9 +76,10 @@ Contoh respons:
 
 `pallets` berisi string (bukan objek). Server menggabungkan master list
 (`PALLET_LIST_TABLE`/`PALLET_LIST_COLUMN`) dengan tabel `Pallet_Listing`, lalu hanya
-mengirim container dengan `IsArrivalCheck = false`. Setelah APK mengirim data Standard
-(`ngNetoQty` dan `ngNetoKg` terisi) lewat `POST /api/arrival-checks`, container tersebut
-ditandai `IsArrivalCheck = true` dan tidak muncul lagi di daftar ini.
+mengirim container dengan `IsArrivalCheck = false`. Container ditandai
+`IsArrivalCheck = true` hanya setelah semua 20 karung terisi Standard (`ngNetoQty` dan
+`ngNetoKg`) lewat `POST /api/arrival-checks`; jika kurang dari 20 karung nilainya tetap
+false dan container masih muncul di daftar ini.
 
 APK juga dapat mengirim daftar container lokalnya:
 

@@ -4,6 +4,10 @@ REST API untuk menerima data **Arrival Check** dari aplikasi ScanWH (Flutter) da
 menyimpannya ke MySQL pada tabel `Arrival_Check_Tmp` (dan `Arrival_Check_Photos`
 untuk foto). Skema tabel sama dengan menu **Export Data > SQL** di aplikasi.
 
+Koneksi database (host/port/user/password/nama DB) dipusatkan di `src/ConDB.js`.
+Ubah langsung di file itu bila server database berubah (nilai `DB_*` di `.env`
+tidak dipakai lagi).
+
 ## Menjalankan
 
 1. Pastikan MySQL/XAMPP berjalan dan database sudah ada, misalnya:
@@ -96,9 +100,11 @@ Buka `http://127.0.0.1:8080/` di browser. Halaman menampilkan grid seluruh
 `Arrival_Check_Tmp` dengan filter palet/karung; klik satu baris untuk melihat
 child grid foto milik palet-karung tersebut (klik foto untuk memperbesar).
 
-Kelola daftar Container No melalui `http://127.0.0.1:8080/Countainer`. Halaman
-ini mendukung tambah, lihat, edit, hapus, serta memilih container aktif yang
-dibaca aplikasi ScanWH.
+Kelola daftar Container No melalui `http://127.0.0.1:8080/api/container` (browser;
+`/Countainer` dialihkan ke sana). Halaman ini mendukung tambah, lihat, edit, hapus,
+serta mengaktifkan/menonaktifkan container. Boleh ada lebih dari satu container
+aktif: `GET /api/container` mengembalikan `container` (pertama) dan `containers`
+(semua yang aktif) untuk dibaca aplikasi ScanWH.
 
 ## Sinkronisasi dari aplikasi
 

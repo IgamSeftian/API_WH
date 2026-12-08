@@ -3,23 +3,72 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Kelola Nomor Container · ScanWH</title>
+  <title>Master Container · ScanWH</title>
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/container.css">
 </head>
 <body>
   <header class="topbar">
     <div>
-      <h1>Kelola Nomor Container</h1>
+      <h1>Master Container</h1>
       <p class="subtitle">Tambah, ubah, hapus, dan pilih container aktif untuk ScanWH</p>
     </div>
     <a class="btn back-link" href="/">Kembali ke Data</a>
   </header>
   <main>
-    <section class="card container-card">
+    <section class="card">
+      <div class="card-head">
+        <h2>Daftar Container</h2>
+        <div class="list-tools">
+          <span id="activeLabel" class="summary">Memuat container aktif…</span>
+          <span id="countLabel" class="summary">Memuat…</span>
+          <button id="addButton" class="btn btn--primary" type="button">+ Tambah</button>
+          <button id="refreshButton" class="btn" type="button">Muat Ulang</button>
+        </div>
+      </div>
+      <p id="message" class="form-message" role="status" aria-live="polite"></p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Nomor Container</th><th>User</th><th>Dibuat</th><th>Diperbarui</th><th>Berat Awal</th><th>Arrival Check</th><th>Status</th><th>Aksi</th></tr></thead>
+          <tbody id="containerRows"></tbody>
+        </table>
+        <p id="emptyState" class="empty" hidden>Belum ada container. Tambahkan melalui tombol Tambah.</p>
+      </div>
+    </section>
+
+    <section class="card" id="detailPanel" hidden>
+      <div class="card-head">
+        <h2 id="detailTitle">Detail Container</h2>
+        <div class="list-tools">
+          <span id="detailSummary" class="summary"></span>
+          <button id="detailClose" class="btn" type="button">Tutup</button>
+        </div>
+      </div>
+      <div class="detail-body">
+        <div class="table-wrap">
+          <table class="detail-table">
+            <thead id="detailHead"></thead>
+            <tbody id="detailRows"></tbody>
+          </table>
+          <p id="detailEmpty" class="empty" hidden>Belum ada data untuk container ini.</p>
+        </div>
+        <div id="photoViewer" class="photo-viewer" hidden>
+          <div class="photo-viewer-head">
+            <strong id="photoViewerTitle"></strong>
+            <button id="photoViewerClose" class="btn" type="button">Tutup Gambar</button>
+          </div>
+          <p id="photoViewerMessage" class="empty" hidden></p>
+          <img id="photoViewerImage" alt="" hidden>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="containerModal" class="modal" hidden>
+    <div class="modal-content card">
       <div class="card-head">
         <h2 id="formTitle">Tambah Container</h2>
-        <span id="activeLabel" class="summary">Memuat container aktif…</span>
+        <button id="modalClose" class="btn" type="button" aria-label="Tutup">&times;</button>
       </div>
       <form id="containerForm" class="container-form">
         <label>Nomor Container
@@ -33,26 +82,8 @@
           <button id="cancelButton" class="btn" type="button" hidden>Batal</button>
         </div>
       </form>
-      <p id="message" class="form-message" role="status" aria-live="polite"></p>
-    </section>
-
-    <section class="card">
-      <div class="card-head">
-        <h2>Daftar Container</h2>
-        <div class="list-tools">
-          <span id="countLabel" class="summary">Memuat…</span>
-          <button id="refreshButton" class="btn" type="button">Muat Ulang</button>
-        </div>
-      </div>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>Nomor Container</th><th>User</th><th>Dibuat</th><th>Diperbarui</th><th>Arrival Check</th><th>Status</th><th>Aksi</th></tr></thead>
-          <tbody id="containerRows"></tbody>
-        </table>
-        <p id="emptyState" class="empty" hidden>Belum ada container. Tambahkan melalui form di atas.</p>
-      </div>
-    </section>
-  </main>
+    </div>
+  </div>
   <script src="/container.js"></script>
 </body>
 </html>

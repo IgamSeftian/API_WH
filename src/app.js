@@ -9,8 +9,15 @@ const app = express();
 app.disable('x-powered-by');
 app.use(cors());
 app.use(express.json({ limit: config.bodyLimit }));
+// Halaman kelola container: browser (Accept text/html) mendapat halaman,
+// klien API tetap mendapat JSON dari handler /api/container di bawah.
+app.get('/api/container', (req, res, next) => {
+  if (!(req.get('accept') || '').includes('text/html')) return next();
+  return res.sendFile(path.join(__dirname, '..', 'public', 'container.html'));
+});
+// URL lama dialihkan ke lokasi baru.
 app.get('/Countainer', (req, res) => {
-  res.sendFile(path.join(__dirname, '..', 'public', 'container.html'));
+  res.redirect(302, '/api/container');
 });
 // Halaman data (grid Arrival Check + foto).
 app.use(express.static(path.join(__dirname, '..', 'public')));
@@ -71,10 +78,12 @@ function validateContainerNo(value) {
   return containerNo;
 }
 
+const MAX_SACKS = 20;
+
 function validateSackNo(value) {
   const sackNo = Number(value);
-  if (!Number.isInteger(sackNo) || sackNo < 1 || sackNo > 20) {
-    throw new ValidationError(`SackNo harus bilangan bulat 1-20: ${value}`);
+  if (!Number.isInteger(sackNo) || sackNo < 1 || sackNo > MAX_SACKS) {
+    throw new ValidationError(`SackNo harus bilangan bulat 1-${MAX_SACKS}: ${value}`);
   }
   return sackNo;
 }
@@ -281,17 +290,24 @@ async function upsertPhotos(photos) {
   return result.affectedRows;
 }
 
-// APK mengirim Standard (ngNetoQty dan ngNetoKg); container ditandai sudah arrival check
-// agar tidak dikirim lagi ke APK lewat GET /api/listing-pallets.
-async function markContainersArrivalChecked(palletNos) {
+// IsArrivalCheck = 1 hanya jika semua MAX_SACKS karung container sudah diisi
+// Standard (ngNetoQty dan ngNetoKg); kurang dari itu tetap 0. Dihitung ulang
+// setiap record dikirim agar container yang sudah lengkap tidak ditarik APK lagi.
+async function syncContainersArrivalCheck(palletNos) {
   const pallets = [...new Set(
     palletNos.map((value) => String(value ?? '').trim().toUpperCase()).filter(Boolean),
   )];
   if (pallets.length === 0) return 0;
   const placeholders = pallets.map(() => '?').join(', ');
   const [result] = await pool.query(
-    `UPDATE \`Containers\` SET \`IsArrivalCheck\` = 1 WHERE \`ContainerNo\` IN (${placeholders})`,
-    pallets,
+    'UPDATE `Containers` c '
+    + 'LEFT JOIN (SELECT `PalletNo`, COUNT(DISTINCT `SackNo`) AS `Sacks` FROM `Arrival_Check_Tmp` '
+    + `WHERE \`PalletNo\` IN (${placeholders}) `
+    + 'AND `ngNetoQty` IS NOT NULL AND `ngNetoKg` IS NOT NULL GROUP BY `PalletNo`) a '
+    + 'ON a.`PalletNo` = c.`ContainerNo` '
+    + 'SET c.`IsArrivalCheck` = IF(COALESCE(a.`Sacks`, 0) >= ?, 1, 0) '
+    + `WHERE c.\`ContainerNo\` IN (${placeholders})`,
+    [...pallets, MAX_SACKS, ...pallets],
   );
   return result.affectedRows;
 }
@@ -349,12 +365,8 @@ app.post('/api/arrival-checks', async (req, res, next) => {
     const optionalDefects = list.flatMap((item, index) => normalizeOptionalDefects(item, records[index]));
     const affected = await upsertRecords(records);
     const optionalAffected = await upsertOptionalDefects(optionalDefects);
-    // Standard sudah diinput (ngNetoQty dan ngNetoKg); container tidak perlu ditarik APK lagi.
-    await markContainersArrivalChecked(
-      records
-        .filter((record) => record.ngNetoQty !== null && record.ngNetoKg !== null)
-        .map((record) => record.PalletNo),
-    );
+    // Hitung ulang IsArrivalCheck: 1 hanya jika semua 20 karung sudah diisi Standard.
+    await syncContainersArrivalCheck(records.map((record) => record.PalletNo));
     res.json({
       ok: true,
       count: records.length,
@@ -460,17 +472,21 @@ app.get('/api/arrival-checks/:palletNo/:sackNo/photos', async (req, res, next) =
   }
 });
 
-async function getActiveContainer() {
+// Bisa lebih dari satu container aktif sekaligus.
+async function getActiveContainers() {
   const [rows] = await pool.query(
-    'SELECT `ContainerNo`, `UserID`, `UpdateTime` FROM `Container_Active` WHERE `Id` = 1 LIMIT 1',
+    'SELECT `ContainerNo`, `UserID`, `IsActive`, `IsArrivalCheck`, `UpdateTime` FROM `Containers` '
+    + 'WHERE `IsActive` = 1 ORDER BY `UpdateTime` DESC, `ContainerNo`',
   );
-  return rows[0] || null;
+  return rows;
 }
 
 // Container No aktif yang diinput lewat halaman web; dibaca aplikasi APK.
+// `container` = yang pertama (kompatibel APK lama), `containers` = semua yang aktif.
 app.get('/api/container', async (req, res, next) => {
   try {
-    res.json({ ok: true, container: await getActiveContainer() });
+    const containers = await getActiveContainers();
+    res.json({ ok: true, container: containers[0] || null, containers });
   } catch (error) {
     next(error);
   }
@@ -483,20 +499,14 @@ app.post('/api/container', async (req, res, next) => {
     const userId = String(pick(body, 'UserID', 'userId') ?? '').trim();
     if (!userId) throw new ValidationError('UserID wajib diisi');
     if (userId.length > 100) throw new ValidationError('UserID maksimal 100 karakter');
-    const updateTime = mysqlDateTime(pick(body, 'UpdateTime', 'updatedAt'));
     await pool.query(
-      'INSERT INTO `Container_Active` (`Id`, `ContainerNo`, `UserID`, `UpdateTime`) '
-      + 'VALUES (1, ?, ?, ?) ON DUPLICATE KEY UPDATE '
-      + '`ContainerNo`=VALUES(`ContainerNo`), `UserID`=VALUES(`UserID`), '
-      + '`UpdateTime`=VALUES(`UpdateTime`)',
-      [containerNo, userId, updateTime],
-    );
-    await pool.query(
-      'INSERT INTO `Containers` (`ContainerNo`, `UserID`) VALUES (?, ?) '
-      + 'ON DUPLICATE KEY UPDATE `UserID`=VALUES(`UserID`), `UpdateTime`=CURRENT_TIMESTAMP',
+      'INSERT INTO `Containers` (`ContainerNo`, `UserID`, `IsActive`) VALUES (?, ?, 1) '
+      + 'ON DUPLICATE KEY UPDATE `UserID`=VALUES(`UserID`), `IsActive`=1, '
+      + '`UpdateTime`=CURRENT_TIMESTAMP',
       [containerNo, userId],
     );
-    res.json({ ok: true, container: await getActiveContainer() });
+    const containers = await getActiveContainers();
+    res.json({ ok: true, container: containers[0] || null, containers });
   } catch (error) {
     next(error);
   }
@@ -504,8 +514,8 @@ app.post('/api/container', async (req, res, next) => {
 
 app.delete('/api/container', async (req, res, next) => {
   try {
-    const [result] = await pool.query('DELETE FROM `Container_Active` WHERE `Id` = 1');
-    res.json({ ok: true, deleted: result.affectedRows > 0 });
+    const [result] = await pool.query('UPDATE `Containers` SET `IsActive` = 0 WHERE `IsActive` = 1');
+    res.json({ ok: true, deleted: result.affectedRows > 0, deactivated: result.affectedRows });
   } catch (error) {
     next(error);
   }
@@ -514,10 +524,14 @@ app.delete('/api/container', async (req, res, next) => {
 app.get('/api/containers', async (req, res, next) => {
   try {
     const [containers] = await pool.query(
-      'SELECT `ContainerNo`, `UserID`, `IsArrivalCheck`, `Addtime`, `UpdateTime` FROM `Containers` ORDER BY `UpdateTime` DESC, `ContainerNo`',
+      'SELECT c.`ContainerNo`, c.`UserID`, c.`IsActive`, c.`IsArrivalCheck`, c.`Addtime`, c.`UpdateTime`, '
+      + 'a.`BeratAwal` FROM `Containers` c '
+      + 'LEFT JOIN (SELECT `PalletNo`, SUM(`grossKg`) AS `BeratAwal` '
+      + 'FROM `Arrival_Check_Tmp` GROUP BY `PalletNo`) a ON a.`PalletNo` = c.`ContainerNo` '
+      + 'ORDER BY c.`UpdateTime` DESC, c.`ContainerNo`',
     );
-    const active = await getActiveContainer();
-    res.json({ ok: true, count: containers.length, containers, active });
+    const active = containers.filter((item) => Number(item.IsActive) === 1);
+    res.json({ ok: true, count: containers.length, containers, active: active[0] || null });
   } catch (error) {
     next(error);
   }
@@ -538,7 +552,7 @@ app.post('/api/containers', async (req, res, next) => {
       }
       throw error;
     }
-    const [rows] = await pool.query('SELECT `ContainerNo`, `UserID`, `IsArrivalCheck`, `Addtime`, `UpdateTime` FROM `Containers` WHERE `ContainerNo` = ?', [containerNo]);
+    const [rows] = await pool.query('SELECT `ContainerNo`, `UserID`, `IsActive`, `IsArrivalCheck`, `Addtime`, `UpdateTime` FROM `Containers` WHERE `ContainerNo` = ?', [containerNo]);
     return res.status(201).json({ ok: true, container: rows[0] });
   } catch (error) {
     return next(error);
@@ -568,10 +582,7 @@ app.put('/api/containers/:containerNo', async (req, res, next) => {
       }
       throw error;
     }
-    if (oldNo !== containerNo) {
-      await pool.query('UPDATE `Container_Active` SET `ContainerNo` = ?, `UserID` = ?, `UpdateTime` = CURRENT_TIMESTAMP WHERE `Id` = 1 AND `ContainerNo` = ?', [containerNo, userId, oldNo]);
-    }
-    const [rows] = await pool.query('SELECT `ContainerNo`, `UserID`, `IsArrivalCheck`, `Addtime`, `UpdateTime` FROM `Containers` WHERE `ContainerNo` = ?', [containerNo]);
+    const [rows] = await pool.query('SELECT `ContainerNo`, `UserID`, `IsActive`, `IsArrivalCheck`, `Addtime`, `UpdateTime` FROM `Containers` WHERE `ContainerNo` = ?', [containerNo]);
     return res.json({ ok: true, container: rows[0] });
   } catch (error) {
     return next(error);
@@ -589,9 +600,16 @@ app.delete('/api/containers/:containerNo', async (req, res, next) => {
       await connection.rollback();
       return res.status(404).json({ ok: false, error: 'Container No tidak ditemukan' });
     }
-    await connection.query('DELETE FROM `Container_Active` WHERE `Id` = 1 AND `ContainerNo` = ?', [containerNo]);
+    // Foto dan optional defect milik container ikut dihapus.
+    const [photos] = await connection.query('DELETE FROM `Arrival_Check_Photos` WHERE `PalletNo` = ?', [containerNo]);
+    const [defects] = await connection.query('DELETE FROM `Arrival_Check_Optional_Defects` WHERE `PalletNo` = ?', [containerNo]);
     await connection.commit();
-    return res.json({ ok: true, deleted: true });
+    return res.json({
+      ok: true,
+      deleted: true,
+      photosDeleted: photos.affectedRows,
+      optionalDefectsDeleted: defects.affectedRows,
+    });
   } catch (error) {
     if (connection) await connection.rollback().catch(() => {});
     return next(error);
@@ -600,18 +618,28 @@ app.delete('/api/containers/:containerNo', async (req, res, next) => {
   }
 });
 
+// Mengaktifkan container tanpa menonaktifkan container aktif lainnya.
 app.post('/api/containers/:containerNo/activate', async (req, res, next) => {
   try {
     const containerNo = validateContainerNo(req.params.containerNo);
-    const [rows] = await pool.query('SELECT `ContainerNo`, `UserID` FROM `Containers` WHERE `ContainerNo` = ?', [containerNo]);
+    const [rows] = await pool.query('SELECT 1 FROM `Containers` WHERE `ContainerNo` = ?', [containerNo]);
     if (!rows.length) return res.status(404).json({ ok: false, error: 'Container No tidak ditemukan' });
-    const container = rows[0];
-    await pool.query(
-      'INSERT INTO `Container_Active` (`Id`, `ContainerNo`, `UserID`) VALUES (1, ?, ?) '
-      + 'ON DUPLICATE KEY UPDATE `ContainerNo`=VALUES(`ContainerNo`), `UserID`=VALUES(`UserID`), `UpdateTime`=CURRENT_TIMESTAMP',
-      [container.ContainerNo, container.UserID],
-    );
-    return res.json({ ok: true, container: await getActiveContainer() });
+    await pool.query('UPDATE `Containers` SET `IsActive` = 1 WHERE `ContainerNo` = ?', [containerNo]);
+    const [container] = await pool.query('SELECT `ContainerNo`, `UserID`, `IsActive`, `IsArrivalCheck`, `Addtime`, `UpdateTime` FROM `Containers` WHERE `ContainerNo` = ?', [containerNo]);
+    return res.json({ ok: true, container: container[0] });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.post('/api/containers/:containerNo/deactivate', async (req, res, next) => {
+  try {
+    const containerNo = validateContainerNo(req.params.containerNo);
+    const [rows] = await pool.query('SELECT 1 FROM `Containers` WHERE `ContainerNo` = ?', [containerNo]);
+    if (!rows.length) return res.status(404).json({ ok: false, error: 'Container No tidak ditemukan' });
+    await pool.query('UPDATE `Containers` SET `IsActive` = 0 WHERE `ContainerNo` = ?', [containerNo]);
+    const [container] = await pool.query('SELECT `ContainerNo`, `UserID`, `IsActive`, `IsArrivalCheck`, `Addtime`, `UpdateTime` FROM `Containers` WHERE `ContainerNo` = ?', [containerNo]);
+    return res.json({ ok: true, container: container[0] });
   } catch (error) {
     return next(error);
   }

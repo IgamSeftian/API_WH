@@ -9,6 +9,35 @@
 .form-message.error { color: var(--danger); }
 .active-badge { display: inline-block; padding: 4px 9px; border-radius: 999px; background: #dcfce7; color: var(--ok); font-size: 12px; font-weight: 700; }
 .pending-badge { display: inline-block; padding: 4px 9px; border-radius: 999px; background: #fef3c7; color: #b45309; font-size: 12px; font-weight: 700; }
+.modal { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(15, 23, 42, .45); }
+.modal[hidden] { display: none; }
+.modal-content { width: min(540px, 100%); margin: 0; }
+.modal-content .container-form { flex-direction: column; align-items: stretch; }
+.modal-content .container-form input { width: 100%; }
+.icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--blue-dark); cursor: pointer; }
+.icon-btn:hover { background: var(--blue-soft); }
+.icon-btn:disabled { opacity: .55; cursor: wait; }
+.center { text-align: center; }
+/* Header 2 baris di Detail: baris tipe tetap di atas, baris Qty/Kg/Foto menempel di bawahnya. */
+.detail-table thead tr:first-child th { top: 0; z-index: 3; }
+.detail-table thead tr:nth-child(2) th { top: var(--detail-head-top, 36px); z-index: 2; }
+/* Semua header tipe di tengah kolom child-nya. */
+.detail-table thead th { text-align: center; }
+/* Kolom Karung tetap terlihat saat grid digeser kanan/kiri. */
+.detail-table thead tr:first-child th:first-child { left: 0; z-index: 4; }
+.detail-table tbody td:first-child { position: sticky; left: 0; z-index: 1; background: var(--card); box-shadow: 1px 0 0 var(--line); }
+.detail-table tbody tr:hover td:first-child { background: #f8fafc; }
+/* Gambar tampil di kanan grid agar bisa dibandingkan dengan data. */
+.detail-body { display: flex; align-items: flex-start; gap: 14px; }
+.detail-body .table-wrap { flex: 1 1 auto; min-width: 0; }
+.photo-viewer { margin-top: 14px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: #f8fafc; }
+.detail-body .photo-viewer { flex: 0 0 340px; margin-top: 0; max-height: 52vh; overflow: auto; }
+@media (max-width: 900px) {
+  .detail-body { flex-direction: column; }
+  .detail-body .photo-viewer { flex-basis: auto; width: 100%; max-height: none; }
+}
+.photo-viewer-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.photo-viewer img { display: block; max-width: 100%; max-height: 480px; margin: 0 auto; border-radius: 8px; }
 .row-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .row-actions .btn { padding: 6px 9px; font-size: 12px; }
 .btn--danger { border-color: #fecaca; color: var(--danger); }

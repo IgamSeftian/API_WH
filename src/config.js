@@ -15,12 +15,4 @@ module.exports = {
   // Sumber GET /api/listing-pallets; tabel ini wajib punya kolom IsArrivalCheck.
   palletListTable: env.PALLET_LIST_TABLE || 'Containers',
   palletListColumn: env.PALLET_LIST_COLUMN || 'ContainerNo',
-  db: {
-    host: env.DB_HOST || '127.0.0.1',
-    port: Number(env.DB_PORT || 3306),
-    user: env.DB_USER || 'root',
-    password: env.DB_PASSWORD || '',
-    database: env.DB_NAME || 'scanwh',
-    connectionLimit: Number(env.DB_POOL_SIZE || 10),
-  },
 };

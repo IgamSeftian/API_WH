@@ -19,13 +19,17 @@ foto) untuk memeriksa data yang sudah masuk tanpa membuka HeidiSQL/phpMyAdmin.
 API_WH/
 ├─ src/
 │  ├─ app.js       # routes, validasi, middleware auth + error, static serving
-│  ├─ config.js    # baca .env (PORT, DB_*, API_TOKEN, batas ukuran)
-│  ├─ db.js        # pool MySQL + CREATE TABLE IF NOT EXISTS
+│  ├─ ConDB.js     # pengaturan koneksi DB + pool MySQL (ubah koneksi di sini)
+│  ├─ config.js    # baca .env (PORT, API_TOKEN, batas ukuran, pallet list)
+│  ├─ db.js        # skema CREATE TABLE IF NOT EXISTS + migrasi
 │  └─ server.js    # entrypoint: initSchema lalu listen, graceful shutdown
 ├─ public/
-│  ├─ index.html   # halaman data
-│  ├─ styles.css   # tema biru/putih
-│  └─ app.js       # fetch API, render grid + child grid foto
+│  ├─ index.html      # halaman data
+│  ├─ styles.css      # tema biru/putih
+│  ├─ app.js          # fetch API, render grid + child grid foto
+│  ├─ container.html  # halaman Master Container (/api/container)
+│  ├─ container.css   # style halaman container
+│  └─ container.js    # CRUD container, detail KG/Qty + gambar
 ├─ installer/
 │  ├─ install.bat      # dijalankan di mesin target (dari dalam exe)
 │  ├─ uninstall.bat    # disalin ke folder instalasi
@@ -33,7 +37,11 @@ API_WH/
 │  └─ build-exe.bat    # wrapper klik-dua-kali untuk builder
 ├─ dist/
 │  └─ API_WH_Setup.exe # hasil build, tidak di-commit
-├─ start-api.cmd   # jalankan API + tulis logs/api.log
+├─ start.ps1       # jalankan API di background (prompt kembali) + logs/api.log
+├─ stat.ps1        # cek proses, port, dan health API (exit 0 = sehat)
+├─ stop.ps1        # hentikan proses node API
+├─ push.ps1        # commit semua perubahan lalu git push
+├─ start-api.cmd   # jalankan API (foreground) + tulis logs/api.log
 ├─ stop-api.bat    # hentikan proses node milik folder ini
 ├─ .env            # konfigurasi aktif (JANGAN commit, berisi kredensial)
 ├─ .env.example    # template konfigurasi
@@ -42,29 +50,27 @@ API_WH/
 └─ README.md       # panduan singkat
 ```
 
-## Konfigurasi (`src/config.js`)
-Semua nilai dibaca dari `.env` di root project (bukan hardcode di kode):
+## Konfigurasi (`src/config.js`, `src/ConDB.js`)
+Konfigurasi umum dibaca dari `.env` di root project. Koneksi database (host, port,
+user, password, nama DB, pool) diatur langsung di `src/ConDB.js` — ubah di file
+itu bila server database berubah. Nilai `DB_*` lama di `.env` sudah tidak dipakai.
 
 | Key | Default | Keterangan |
 | --- | --- | --- |
 | `PORT` | 8080 | Port HTTP |
 | `HOST` | 0.0.0.0 | Agar bisa diakses HP di LAN |
-| `DB_HOST` | 127.0.0.1 | Host MySQL |
-| `DB_PORT` | 3306 | Port MySQL |
-| `DB_USER` | root | User MySQL |
-| `DB_PASSWORD` | (kosong) | Password MySQL |
-| `DB_NAME` | scanwh | Nama database |
-| `DB_POOL_SIZE` | 10 | Opsional, connection limit |
 | `PALLET_LIST_TABLE` | `Containers` | Tabel sumber GET `/api/listing-pallets` (wajib punya kolom `IsArrivalCheck`) |
 | `PALLET_LIST_COLUMN` | `ContainerNo` | Kolom sumber daftar container |
 | `API_TOKEN` | (kosong) | Jika diisi, semua `/api/*` (kecuali health) wajib token |
 | `PHOTO_MAX_BYTES` | 8388608 | Batas 1 foto setelah base64 di-decode |
 | `BODY_LIMIT` | 40mb | Batas payload JSON |
 
-Konfigurasi aktif saat ini: MySQL remote `192.168.0.23:3306`, user `igam`,
-database `OPRATION`. Password hanya ada di `.env` — jangan tulis di dokumen/kode.
+Konfigurasi aktif saat ini: MySQL remote `192.168.0.23:3306`, user `root`,
+database `opration` (lihat `src/ConDB.js`).
 
-## Skema Database (dibuat otomatis saat start)
+## Skema Database
+Tabel `Arrival_Check_*` dan `Containers` dibuat otomatis saat start. Tabel
+`Pallet_Listing` dan `Container_Active` **tidak** lagi dibuat otomatis oleh API.
 `Arrival_Check_Tmp` — PK (`PalletNo`, `SackNo`)
 - `PalletNo` VARCHAR(11), `SackNo` TINYINT UNSIGNED
 - `UserID` VARCHAR(100), `Addtime` DATETIME, `UpdateTime` DATETIME
@@ -79,14 +85,19 @@ database `OPRATION`. Password hanya ada di `.env` — jangan tulis di dokumen/ko
 - `Qty` INT NULL, `Kg` DECIMAL(10,2) NULL, `UserID`, `UpdateTime`
 
 `Containers` — PK (`ContainerNo`)
-- `UserID`, `IsArrivalCheck` TINYINT(1) DEFAULT 0, `Addtime`, `UpdateTime`
-- Migrasi startup menambah kolom `IsArrivalCheck` bila tabel lama belum memilikinya.
+- `UserID`, `IsArrivalCheck` TINYINT(1) DEFAULT 0, `IsActive` TINYINT(1) DEFAULT 0,
+  `Addtime`, `UpdateTime`
+- Migrasi startup menambah kolom `IsArrivalCheck`/`IsActive` bila tabel lama belum
+  memilikinya; isi `Container_Active` lama dipindahkan sekali ke `IsActive = 1`.
+- `IsActive` boleh 1 pada banyak baris (banyak container aktif sekaligus).
 
-`Container_Active` — satu baris container aktif (`Id` = 1) yang dibaca APK.
+`Container_Active` — tabel lama satu baris (`Id` = 1); tidak dipakai lagi setelah migrasi
+(dan tidak dibuat otomatis).
 
 `Pallet_Listing` — PK (`PalletNo`)
 - Daftar container yang dikirim APK lewat `POST /api/listing-pallets`; `UserID`, `UpdateTime`.
 - Ikut digabungkan pada `GET /api/listing-pallets` (tetap disaring `IsArrivalCheck = 0`).
+- Tidak dibuat otomatis oleh API; pastikan tabelnya sudah ada di database.
 
 Pool memakai `dateStrings: true` supaya DATETIME dikembalikan sebagai string
 `YYYY-MM-DD HH:mm:ss` (konsisten dengan payload ekspor aplikasi).
@@ -107,15 +118,24 @@ Jika `API_TOKEN` diisi: header `Authorization: Bearer <token>` atau `x-api-token
 | GET | `/api/arrival-checks/:palletNo/:sackNo/photos` | Foto milik record (Type, Mime, Base64, UpdateTime) |
 | GET | `/api/arrival-checks/:palletNo/:sackNo/optional-defects` | Optional defect milik record |
 | GET | `/api/pallets` | Daftar palet + jumlah karung |
+| GET | `/api/container` | Container aktif: `container` (pertama) + `containers` (semua aktif) |
+| POST | `/api/container` | Tandai satu container aktif (tidak menonaktifkan yang lain) |
+| DELETE | `/api/container` | Nonaktifkan semua container aktif |
+| GET | `/api/containers` | Daftar container (`IsActive`, `IsArrivalCheck`, `BeratAwal` = total `grossKg`) + `active` pertama |
+| POST | `/api/containers/:containerNo/activate` | Aktifkan container |
+| POST | `/api/containers/:containerNo/deactivate` | Nonaktifkan container |
+| DELETE | `/api/containers/:containerNo` | Hapus container + foto (`Arrival_Check_Photos`) & optional defect miliknya |
 | GET | `/` | Halaman data (static dari `public/`) |
+| GET | `/api/container` (browser) | Halaman kelola container bila `Accept: text/html` |
 
 ### Penanda IsArrivalCheck
 
-`Containers.IsArrivalCheck` menjadi 1 saat APK mengirim data Standard
-(`ngNetoQty` dan `ngNetoKg` terisi) lewat `POST /api/arrival-checks`.
+`Containers.IsArrivalCheck` menjadi 1 hanya jika semua 20 karung container sudah
+diisi Standard (`ngNetoQty` dan `ngNetoKg` terisi); kurang dari 20 tetap 0. Status
+dihitung ulang setiap `POST /api/arrival-checks`.
 `GET /api/listing-pallets` hanya mengirim container yang masih 0 (baik dari master list
-maupun `Pallet_Listing`), sehingga APK tidak menerima container yang sudah arrival check. Halaman `/Countainer` menampilkan status
-ini per container.
+maupun `Pallet_Listing`), sehingga APK tidak menerima container yang sudah arrival check.
+Halaman kelola container (`/api/container` di browser) menampilkan status ini per container.
 
 ### Panduan GET, push (POST), dan CRUD melalui UI
 
@@ -196,8 +216,12 @@ berikut:
   tekan **Tampilkan**. Pilih baris untuk membaca foto. Centang muat ulang otomatis
   untuk refresh berkala. **Reset** mengosongkan filter dan memuat ulang grid.
 - **Create/Update Container No aktif:** isi Container No dan User, lalu tekan
-  **Simpan**. UI mengirim `POST /api/container`; server melakukan upsert ke satu
-  baris aktif (`Id=1`). Nilai ini dapat dibaca melalui `GET /api/container`.
+  **Simpan**. UI mengirim `POST /api/container` dan container itu ditandai aktif
+  tanpa menonaktifkan yang lain (`IsActive = 1`). Nilai ini dapat dibaca melalui
+  `GET /api/container`; **Nonaktifkan Semua** mengirim `DELETE /api/container`.
+- **Kelola container:** halaman `http://<alamat-server>:8080/api/container`
+  (browser) untuk tambah/edit/hapus serta mengaktifkan/menonaktifkan banyak
+  container sekaligus.
 - **Arrival Check:** UI belum menyediakan form create, edit, atau delete record.
   Data Arrival Check hanya ditampilkan; pembuatan/pembaruan dilakukan lewat
   `POST /api/arrival-checks` dari APK atau klien API. Tidak ada endpoint DELETE.
@@ -229,6 +253,26 @@ memuat data.
 - **Child grid foto**: klik sebuah baris -> panel foto memuat
   `GET /api/arrival-checks/:palletNo/:sackNo/photos` dan menampilkan thumbnail
   (`data:<Mime>;base64,...`). Klik foto untuk memperbesar (overlay, Esc menutup).
+- **Halaman Master Container**: `http://<host>:<port>/api/container` (browser);
+  `/Countainer` dialihkan ke sana. APK tetap menerima JSON di URL yang sama
+  (dibedakan dari header `Accept`). Fitur:
+  - Grid daftar container dengan kolom **Berat Awal** (SUM `grossKg` semua karung
+    container) sebelum **Arrival Check**; aktif/nonaktif boleh banyak.
+  - Tambah/Edit memakai **popup modal**; tombol **+ Tambah** ada di header
+    "Daftar Container".
+  - Tombol ikon **Download** (tooltip "Download") di kolom Aksi mengunduh semua
+    foto container (Berat Awal, Standard, defect) sebagai satu file
+    `{ContainerNo}_Foto.zip`; ZIP dibuat di browser tanpa library.
+  - Nilai Kg selalu 2 desimal (24.7 tampil 24,70); Qty bilangan bulat.
+  - Tombol **Detail** membuka child grid horizontal per karung:
+    `Karung | Berat Awal [Kg, Foto] | Standard [Qty, Kg, Foto] | Total Defect
+    [Qty, Kg] | Defect [Qty, Kg, Foto] | Optional [Qty, Kg, Foto]`. Total Defect
+    = jumlah semua defect tetap + optional defect. Header 2 baris sticky saat
+    di-scroll dengan teks tipe di tengah kolom child-nya; kolom Karung tetap
+    (sticky) saat grid digeser kanan/kiri. Panel gambar tampil di kanan grid;
+    hanya satu gambar tampil dan membuka gambar lain menutup yang sebelumnya.
+  - Hapus container memakai konfirmasi dua kali dan ikut menghapus foto +
+    optional defect miliknya.
 - Status koneksi DB (health) di kanan atas, refresh tiap 30 detik.
 - Opsional "Muat ulang otomatis tiap 10 detik".
 - UI belum mengirim token. Jika `API_TOKEN` diisi, halaman akan 401 — untuk
@@ -247,6 +291,15 @@ npm start         # produksi
 npm run dev       # node --watch
 ```
 Cek: `curl http://127.0.0.1:8080/api/health`.
+
+Script PowerShell di root project:
+
+```powershell
+.\start.ps1   # start API di background, prompt langsung kembali
+.\stat.ps1    # cek proses/port/health (exit 0 = berjalan & DB terhubung)
+.\stop.ps1    # hentikan API
+.\push.ps1    # commit semua perubahan lalu push ke git
+```
 
 ## Konvensi & Catatan Implementasi
 - Bahasa komentar/pesan error: Indonesia; kode: JavaScript CommonJS.

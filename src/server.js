@@ -1,4 +1,5 @@
 const config = require('./config');
+const { connection } = require('./ConDB');
 const { initSchema, pool } = require('./db');
 const { app } = require('./app');
 
@@ -6,11 +7,11 @@ async function main() {
   try {
     await initSchema();
     console.log(
-      `[ScanWH API] Database terhubung: ${config.db.user}@${config.db.host}:${config.db.port}/${config.db.database}`,
+      `[ScanWH API] Database terhubung: ${connection.user}@${connection.host}:${connection.port}/${connection.database}`,
     );
   } catch (error) {
     console.error('[ScanWH API] Gagal menyiapkan database:', error.message);
-    console.error('Periksa DB_HOST/DB_PORT/DB_USER/DB_PASSWORD/DB_NAME di .env.');
+    console.error('Periksa pengaturan koneksi (host/port/user/password/database) di src/ConDB.js.');
     process.exitCode = 1;
     await pool.end().catch(() => {});
     return;

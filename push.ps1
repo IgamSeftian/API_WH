@@ -28,7 +28,8 @@ if (-not (Test-Path -LiteralPath (Join-Path $root '.git'))) {
 }
 
 try {
-  $branch = (& git rev-parse --abbrev-ref HEAD).Trim()
+  # branch --show-current tidak menulis stderr di repo baru (belum ada commit).
+  $branch = (& git branch --show-current).Trim()
   $changes = @(& git status --porcelain)
   if ($changes.Count -gt 0) {
     if (-not $Message) {
@@ -41,11 +42,16 @@ try {
     Write-Host 'Tidak ada perubahan untuk di-commit.' -ForegroundColor Yellow
   }
 
-  & git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>$null | Out-Null
-  if ($LASTEXITCODE -ne 0) {
-    Invoke-Git push -u origin HEAD
-  } else {
+  # Cek upstream lewat git config (tanpa stderr, aman dengan $ErrorActionPreference = 'Stop').
+  $hasUpstream = $false
+  if ($branch) {
+    & git config --get "branch.$branch.remote" | Out-Null
+    $hasUpstream = ($LASTEXITCODE -eq 0)
+  }
+  if ($hasUpstream) {
     Invoke-Git push
+  } else {
+    Invoke-Git push -u origin HEAD
   }
   Write-Host 'Push selesai.' -ForegroundColor Green
 } catch {

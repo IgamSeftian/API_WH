@@ -13,7 +13,7 @@
       <p class="subtitle">ScanWH API &middot; database OPRATION</p>
     </div>
     <div class="topbar-actions">
-      <a class="page-link" href="/Countainer">Kelola Container</a>
+      <a class="page-link" href="/api/container">Kelola Container</a>
       <span id="status" class="status status--loading">Menghubungkan…</span>
     </div>
   </header>
@@ -37,12 +37,12 @@
         </label>
         <div class="actions">
           <button type="submit" class="btn btn--primary" id="containerSave">Simpan</button>
-          <button type="button" class="btn btn--danger" id="containerDelete" hidden>Hapus Container Aktif</button>
+          <button type="button" class="btn btn--danger" id="containerDelete" hidden>Nonaktifkan Semua</button>
         </div>
       </form>
       <p class="summary container-hint">
         Container No ini disimpan di server dan dibaca aplikasi ScanWH di HP
-        (<code>GET /api/container</code>) sebagai nomor container yang sedang aktif.
+        (<code>GET /api/container</code>). Bisa ada lebih dari satu container aktif.
       </p>
     </section>
 

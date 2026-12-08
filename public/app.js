@@ -68,7 +68,13 @@ function formatValue(column, value) {
   if (value === null || value === undefined || value === '') return '—';
   if (column.num) {
     const number = Number(value);
-    if (Number.isFinite(number)) return number.toLocaleString('id-ID');
+    if (Number.isFinite(number)) {
+      // Kolom Kg selalu 2 desimal (24.7 -> 24,70); Qty tetap bilangan bulat.
+      const decimals = /Kg$/.test(column.key)
+        ? { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+        : undefined;
+      return number.toLocaleString('id-ID', decimals);
+    }
   }
   return String(value);
 }
@@ -119,24 +125,26 @@ async function apiDelete(path) {
   return body;
 }
 
-function renderContainer(container) {
-  if (!container) {
+function renderContainer(containers) {
+  const list = Array.isArray(containers) ? containers.filter(Boolean) : (containers ? [containers] : []);
+  if (!list.length) {
     containerStatus.textContent = 'Belum ada Container No aktif.';
     containerDelete.hidden = true;
     return;
   }
   containerDelete.hidden = false;
-  containerStatus.innerHTML = `Aktif: <strong>${escapeHtml(container.ContainerNo)}</strong>`
-    + ` &middot; ${escapeHtml(container.UserID)} &middot; ${escapeHtml(container.UpdateTime)}`;
+  containerStatus.innerHTML = `Aktif (${list.length}): `
+    + list.map((item) => `<strong>${escapeHtml(item.ContainerNo)}</strong> (${escapeHtml(item.UserID)})`).join(', ');
 }
 
 async function loadContainer({ fillForm = false } = {}) {
   try {
     const body = await api('/api/container');
-    renderContainer(body.container);
-    if (fillForm && body.container) {
-      containerNoInput.value = body.container.ContainerNo;
-      containerUser.value = body.container.UserID;
+    const list = body.containers || (body.container ? [body.container] : []);
+    renderContainer(list);
+    if (fillForm && list.length) {
+      containerNoInput.value = list[0].ContainerNo;
+      containerUser.value = list[0].UserID;
     }
   } catch (error) {
     containerStatus.textContent = `Gagal memuat Container No: ${error.message}`;
@@ -165,8 +173,9 @@ containerForm.addEventListener('submit', async (event) => {
   containerStatus.textContent = 'Menyimpan…';
   try {
     const body = await apiSend('/api/container', { ContainerNo: containerNo, UserID: userId });
-    renderContainer(body.container);
-    containerNoInput.value = body.container?.ContainerNo || containerNo;
+    const list = body.containers || (body.container ? [body.container] : []);
+    renderContainer(list);
+    containerNoInput.value = list[0]?.ContainerNo || containerNo;
     localStorage.setItem('scanwh.containerUser', userId);
     loadRecords({ keepSelection: false });
   } catch (error) {
@@ -177,14 +186,14 @@ containerForm.addEventListener('submit', async (event) => {
 });
 
 containerDelete.addEventListener('click', async () => {
-  if (!window.confirm('Hapus Container No aktif? Data Arrival Check tidak ikut dihapus.')) return;
+  if (!window.confirm('Nonaktifkan semua Container aktif? Data Arrival Check tidak ikut dihapus.')) return;
   containerDelete.disabled = true;
   containerStatus.textContent = 'Menghapus…';
   try {
     await apiDelete('/api/container');
     containerNoInput.value = '';
     renderContainer(null);
-    containerStatus.textContent = 'Container No aktif berhasil dihapus.';
+    containerStatus.textContent = 'Semua Container aktif berhasil dinonaktifkan.';
   } catch (error) {
     containerStatus.textContent = `Gagal menghapus: ${error.message}`;
   } finally {
