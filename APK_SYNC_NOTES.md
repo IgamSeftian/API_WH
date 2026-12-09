@@ -175,10 +175,13 @@ Aturan penting untuk sinkronisasi:
 - `SackNo` harus integer 1–20. Container/Pallet wajib diisi dan maksimal 11 karakter.
 - POST bersifat snapshot untuk field Qty/Kg tetap. Field yang tidak disertakan akan disimpan sebagai `null`. Karena itu APK harus mengirim **snapshot lengkap** record, bukan hanya field yang berubah.
 - `grossKg` adalah pengecualian: jika tidak dikirim atau bernilai `null`, nilai server yang sudah ada dipertahankan. Kirim angka untuk mengubahnya.
-- `Addtime` tidak berubah saat record di-upsert ulang. `UpdateTime` boleh dikirim dengan format `YYYY-MM-DD HH:mm:ss` atau ISO 8601; bila tidak dikirim, server memakai waktu saat ini.
-- Optional defect dikirim dalam object `optionalDefects`, misalnya `{ "TNF": { "qty": 1, "kg": 0.1 } }`. GET dahulu dan gabungkan perubahan lokal dengan object dari server sebelum mengirim. API saat ini bisa menambah/memperbarui optional defect, tetapi belum menyediakan penghapusan satu optional defect dari server; jangan menganggap key yang tidak dikirim otomatis terhapus.
+- `Addtime` tidak berubah saat record di-upsert ulang. `UpdateTime` boleh dikirim dengan format `YYYY-MM-DD HH:mm:ss` atau ISO 8601; bila tidak dikirim, server memakai waktu saat ini. Waktu tanpa zona dianggap waktu lokal server (WIB). Waktu dengan zona (`2026-12-07T02:30:00Z`, `...+07:00`) dikonversi ke waktu lokal server, jadi `toUtc().toIso8601String()` aman dipakai. Tanggal mustahil (mis. bulan 13) ditolak 400.
+- Qty wajib bilangan bulat 0–2147483647 dan Kg angka 0–99999999.99, dikirim sebagai angka JSON (teks angka seperti `"0.5"` juga diterima). Nilai di luar itu ditolak 400.
+- Optional defect dikirim dalam object `optionalDefects`, misalnya `{ "TNF": { "qty": 1, "kg": 0.1 } }`. GET dahulu dan gabungkan perubahan lokal dengan object dari server sebelum mengirim. Untuk **menghapus** satu optional defect di server, kirim key tersebut dengan `qty` dan `kg` bernilai `null` (mis. `{ "TNF": { "qty": null, "kg": null } }`). Key yang tidak dikirim sama sekali tidak dihapus.
+- Record, optional defect, dan status container disimpan dalam satu transaksi. Bila respons bukan sukses, tidak ada bagian payload yang tersimpan, jadi aman dikirim ulang utuh.
 - Server belum melakukan pemeriksaan konflik versi. Bila ada edit dari beberapa perangkat, lakukan GET terbaru, gabungkan dengan edit lokal berdasarkan `(PalletNo, SackNo)`, lalu POST snapshot lengkap. Jangan menimpa data server dengan cache lama tanpa merge.
-- Respons sukses berisi `ok: true`, `count`, `affectedRows`, `optionalDefects`, dan `optionalAffectedRows`.
+- Respons sukses berisi `ok: true`, `count`, `affectedRows`, `optionalDefects` (jumlah defect yang disimpan), `optionalAffectedRows`, dan `optionalDefectsDeleted`.
+- Angka Kg (`grossKg`, `ngNetoKg`, `kg` optional defect) di respons GET berupa angka JSON (`17.9`), bukan teks. Baca sebagai `num` lalu `toDouble()` di Dart.
 
 ## POST foto
 

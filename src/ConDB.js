@@ -1,16 +1,10 @@
 // Koneksi database ScanWH API.
-// Semua pengaturan koneksi ada di file ini.
-// Bila server/nama database berubah, cukup ubah nilai di bawah.
+// Nilai koneksi dibaca dari .env (DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME);
+// jangan menulis kredensial langsung di file ini.
 const mysql = require('mysql2/promise');
+const config = require('./config');
 
-const connection = {
-  host: '192.168.0.23',
-  port: 3306,
-  user: 'root',
-  password: 'marl',
-  database: 'opration',
-  connectionLimit: 10,
-};
+const { connectRetries, connectRetryDelayMs, ...connection } = config.db;
 
 const pool = mysql.createPool({
   ...connection,
@@ -18,6 +12,16 @@ const pool = mysql.createPool({
   charset: 'utf8mb4',
   // Kembalikan DATETIME sebagai string apa adanya agar payload konsisten dengan ekspor ScanWH.
   dateStrings: true,
+  // DECIMAL (grossKg, Kg, SUM) dikembalikan sebagai angka JSON, bukan teks "10.00".
+  decimalNumbers: true,
 });
 
-module.exports = { pool, connection };
+// Untuk log: tanpa password.
+const connectionInfo = {
+  host: connection.host,
+  port: connection.port,
+  user: connection.user,
+  database: connection.database,
+};
+
+module.exports = { pool, connection: connectionInfo };

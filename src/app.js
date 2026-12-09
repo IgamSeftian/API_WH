@@ -1,3 +1,4 @@
+const crypto = require('node:crypto');
 const path = require('node:path');
 const express = require('express');
 const cors = require('cors');
@@ -7,7 +8,29 @@ const { pool } = require('./db');
 const app = express();
 
 app.disable('x-powered-by');
-app.use(cors());
+if (config.trustProxy !== false) app.set('trust proxy', config.trustProxy);
+
+// Header keamanan dasar untuk halaman web dan respons API.
+app.use((req, res, next) => {
+  res.set({
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; "
+      + "style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; "
+      + "object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+  });
+  next();
+});
+
+// CORS hanya untuk origin yang didaftarkan di CORS_ORIGINS. APK (bukan browser) dan
+// halaman web dari server ini sendiri tidak membutuhkan CORS.
+if (config.corsOrigins.length) {
+  app.use(cors({
+    origin: config.corsOrigins.includes('*') ? '*' : config.corsOrigins,
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Api-Token', 'Accept'],
+  }));
+}
 app.use(express.json({ limit: config.bodyLimit }));
 // Halaman kelola container: browser (Accept text/html) mendapat halaman,
 // klien API tetap mendapat JSON dari handler /api/container di bawah.
@@ -49,17 +72,38 @@ function pick(source, ...keys) {
   return undefined;
 }
 
+function formatLocalDateTime(date) {
+  const pad = (number) => String(number).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} `
+    + `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+// Terima "YYYY-MM-DD HH:mm[:ss[.fff]]" atau ISO 8601. Waktu tanpa zona dianggap waktu lokal
+// server; waktu dengan Z/+07:00 dikonversi ke waktu lokal server (TZ) agar tidak bergeser.
 function mysqlDateTime(value) {
   if (value === undefined || value === null || value === '') {
-    const now = new Date();
-    const pad = (number) => String(number).padStart(2, '0');
-    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} `
-      + `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+    return formatLocalDateTime(new Date());
   }
   const text = String(value).trim();
-  const match = text.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(:\d{2})?/);
+  const match = text.match(
+    /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?$/i,
+  );
   if (!match) throw new ValidationError(`Format waktu tidak valid: ${text}`);
-  return `${match[1]} ${match[2]}${match[3] || ':00'}`;
+  const [, y, mo, d, h, mi, s = '00', zone] = match;
+  const parts = [y, mo, d, h, mi, s].map(Number);
+  const utc = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2], parts[3], parts[4], parts[5]));
+  const valid = utc.getUTCFullYear() === parts[0] && utc.getUTCMonth() === parts[1] - 1
+    && utc.getUTCDate() === parts[2] && utc.getUTCHours() === parts[3]
+    && utc.getUTCMinutes() === parts[4] && utc.getUTCSeconds() === parts[5];
+  if (!valid || parts[0] < 1000) throw new ValidationError(`Waktu tidak valid: ${text}`);
+  if (!zone) return `${y}-${mo}-${d} ${h}:${mi}:${s}`;
+  let offsetMinutes = 0;
+  if (zone.toUpperCase() !== 'Z') {
+    const sign = zone.startsWith('-') ? -1 : 1;
+    const digits = zone.slice(1).replace(':', '');
+    offsetMinutes = sign * (Number(digits.slice(0, 2)) * 60 + Number(digits.slice(2)));
+  }
+  return formatLocalDateTime(new Date(utc.getTime() - offsetMinutes * 60000));
 }
 
 function validatePalletNo(value) {
@@ -81,21 +125,49 @@ function validateContainerNo(value) {
 const MAX_SACKS = 20;
 
 function validateSackNo(value) {
-  const sackNo = Number(value);
+  const text = typeof value === 'number' ? String(value) : String(value ?? '').trim();
+  const sackNo = /^\d+$/.test(text) ? Number(text) : NaN;
   if (!Number.isInteger(sackNo) || sackNo < 1 || sackNo > MAX_SACKS) {
     throw new ValidationError(`SackNo harus bilangan bulat 1-${MAX_SACKS}: ${value}`);
   }
   return sackNo;
 }
 
+// Batas sesuai kolom database: INT (Qty) dan DECIMAL(10,2) (Kg).
+const MAX_QTY = 2147483647;
+const MAX_KG = 99999999.99;
+
+// Hanya angka JSON atau teks angka desimal biasa ("12", "0.5"); boolean, array, hex, dll ditolak.
 function optionalNumber(value, field, { integer = false } = {}) {
-  if (value === undefined || value === null || value === '') return null;
-  const number = Number(value);
+  if (value === undefined || value === null) return null;
+  let number;
+  if (typeof value === 'number') {
+    number = value;
+  } else if (typeof value === 'string') {
+    const text = value.trim();
+    if (text === '') return null;
+    number = /^\d+(\.\d+)?$/.test(text) ? Number(text) : NaN;
+  } else {
+    number = NaN;
+  }
   if (!Number.isFinite(number) || number < 0) {
     throw new ValidationError(`${field} harus angka >= 0: ${value}`);
   }
   if (integer && !Number.isInteger(number)) {
     throw new ValidationError(`${field} harus bilangan bulat: ${value}`);
+  }
+  const max = integer ? MAX_QTY : MAX_KG;
+  if (number > max) throw new ValidationError(`${field} terlalu besar (maks ${max}): ${value}`);
+  return number;
+}
+
+// limit/offset query: kosong = default, selain bilangan bulat dalam rentang = 400.
+function queryInteger(value, name, { min, max, fallback }) {
+  if (value === undefined || value === '') return fallback;
+  const text = String(value).trim();
+  const number = /^\d+$/.test(text) ? Number(text) : NaN;
+  if (!Number.isInteger(number) || number < min || number > max) {
+    throw new ValidationError(`${name} harus bilangan bulat ${min}-${max}: ${value}`);
   }
   return number;
 }
@@ -148,7 +220,6 @@ function normalizeOptionalDefects(input, record) {
       const name = validateDefectName(rawName ?? pick(value, 'name', 'Name', 'DefectName'));
       const qty = optionalNumber(pick(value, 'qty', 'Qty'), name, { integer: true });
       const kg = optionalNumber(pick(value, 'kg', 'Kg'), name);
-      if (qty === null && kg === null) return null;
       return {
         PalletNo: record.PalletNo,
         SackNo: record.SackNo,
@@ -157,9 +228,10 @@ function normalizeOptionalDefects(input, record) {
         Kg: kg,
         UserID: record.UserID,
         UpdateTime: record.UpdateTime,
+        // qty dan kg sama-sama kosong/null = operator menghapus defect ini.
+        remove: qty === null && kg === null,
       };
-    })
-    .filter(Boolean);
+    });
 }
 
 function validateDefectName(value) {
@@ -220,7 +292,7 @@ function normalizePhoto(input, fallbackUserId) {
   };
 }
 
-async function upsertRecords(records) {
+async function upsertRecords(records, db = pool) {
   if (records.length === 0) return 0;
   const rowPlaceholder = `(${COLUMNS.map(() => '?').join(', ')})`;
   const placeholders = records.map(() => rowPlaceholder).join(', ');
@@ -230,7 +302,7 @@ async function upsertRecords(records) {
     : `\`${column}\`=VALUES(\`${column}\`)`).join(', ');
   const sql = `INSERT INTO \`Arrival_Check_Tmp\` (${COLUMNS.map((c) => `\`${c}\``).join(', ')}) `
     + `VALUES ${placeholders} ON DUPLICATE KEY UPDATE ${updates}`;
-  const [result] = await pool.query(sql, values);
+  const [result] = await db.query(sql, values);
   return result.affectedRows;
 }
 
@@ -260,7 +332,7 @@ function sqlIdentifier(value, label) {
   return `\`${name}\``;
 }
 
-async function upsertOptionalDefects(defects) {
+async function upsertOptionalDefects(defects, db = pool) {
   if (defects.length === 0) return 0;
   const columns = ['PalletNo', 'SackNo', 'DefectName', 'Qty', 'Kg', 'UserID', 'UpdateTime'];
   const placeholders = defects
@@ -271,7 +343,15 @@ async function upsertOptionalDefects(defects) {
     + `VALUES ${placeholders} ON DUPLICATE KEY UPDATE `
     + '`Qty`=VALUES(`Qty`), `Kg`=VALUES(`Kg`), '
     + '`UserID`=VALUES(`UserID`), `UpdateTime`=VALUES(`UpdateTime`)';
-  const [result] = await pool.query(sql, values);
+  const [result] = await db.query(sql, values);
+  return result.affectedRows;
+}
+
+async function deleteOptionalDefects(defects, db = pool) {
+  if (defects.length === 0) return 0;
+  const where = defects.map(() => '(`PalletNo` = ? AND `SackNo` = ? AND `DefectName` = ?)').join(' OR ');
+  const values = defects.flatMap((defect) => [defect.PalletNo, defect.SackNo, defect.DefectName]);
+  const [result] = await db.query(`DELETE FROM \`Arrival_Check_Optional_Defects\` WHERE ${where}`, values);
   return result.affectedRows;
 }
 
@@ -293,13 +373,13 @@ async function upsertPhotos(photos) {
 // IsArrivalCheck = 1 hanya jika semua MAX_SACKS karung container sudah diisi
 // Standard (ngNetoQty dan ngNetoKg); kurang dari itu tetap 0. Dihitung ulang
 // setiap record dikirim agar container yang sudah lengkap tidak ditarik APK lagi.
-async function syncContainersArrivalCheck(palletNos) {
+async function syncContainersArrivalCheck(palletNos, db = pool) {
   const pallets = [...new Set(
     palletNos.map((value) => String(value ?? '').trim().toUpperCase()).filter(Boolean),
   )];
   if (pallets.length === 0) return 0;
   const placeholders = pallets.map(() => '?').join(', ');
-  const [result] = await pool.query(
+  const [result] = await db.query(
     'UPDATE `Containers` c '
     + 'LEFT JOIN (SELECT `PalletNo`, COUNT(DISTINCT `SackNo`) AS `Sacks` FROM `Arrival_Check_Tmp` '
     + `WHERE \`PalletNo\` IN (${placeholders}) `
@@ -312,13 +392,17 @@ async function syncContainersArrivalCheck(palletNos) {
   return result.affectedRows;
 }
 
+const tokenDigest = (value) => crypto.createHash('sha256').update(String(value)).digest();
+const expectedTokenDigest = config.apiToken ? tokenDigest(config.apiToken) : null;
+
 function auth(req, res, next) {
-  if (!config.apiToken) return next();
+  if (!expectedTokenDigest) return next();
   const header = req.get('authorization') || '';
   const token = header.toLowerCase().startsWith('bearer ')
     ? header.slice(7).trim()
     : (req.get('x-api-token') || '').trim();
-  if (token !== config.apiToken) {
+  // Bandingkan hash dengan timingSafeEqual agar waktu respons tidak membocorkan isi token.
+  if (!token || !crypto.timingSafeEqual(tokenDigest(token), expectedTokenDigest)) {
     return res.status(401).json({ ok: false, error: 'Token API tidak valid' });
   }
   return next();
@@ -353,6 +437,7 @@ app.get('/api/apk-sync-notes', (req, res, next) => {
 
 // Upsert satu/banyak record Arrival Check (payload sama dengan ekspor JSON ScanWH).
 app.post('/api/arrival-checks', async (req, res, next) => {
+  let connection;
   try {
     const body = req.body || {};
     const fallbackUserId = body.UserID ?? body.userId;
@@ -362,20 +447,32 @@ app.post('/api/arrival-checks', async (req, res, next) => {
       throw new ValidationError('records tidak boleh kosong');
     }
     const records = list.map((item) => normalizeRecord(item, fallbackUserId));
-    const optionalDefects = list.flatMap((item, index) => normalizeOptionalDefects(item, records[index]));
-    const affected = await upsertRecords(records);
-    const optionalAffected = await upsertOptionalDefects(optionalDefects);
+    const defects = list.flatMap((item, index) => normalizeOptionalDefects(item, records[index]));
+    const upserts = defects.filter((defect) => !defect.remove);
+    const removals = defects.filter((defect) => defect.remove);
+    // Record, optional defect, dan status container disimpan dalam satu transaksi:
+    // bila satu bagian gagal, tidak ada yang tersimpan setengah jalan.
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+    const affected = await upsertRecords(records, connection);
+    const optionalAffected = await upsertOptionalDefects(upserts, connection);
+    const optionalDeleted = await deleteOptionalDefects(removals, connection);
     // Hitung ulang IsArrivalCheck: 1 hanya jika semua 20 karung sudah diisi Standard.
-    await syncContainersArrivalCheck(records.map((record) => record.PalletNo));
+    await syncContainersArrivalCheck(records.map((record) => record.PalletNo), connection);
+    await connection.commit();
     res.json({
       ok: true,
       count: records.length,
       affectedRows: affected,
-      optionalDefects: optionalDefects.length,
+      optionalDefects: upserts.length,
       optionalAffectedRows: optionalAffected,
+      optionalDefectsDeleted: optionalDeleted,
     });
   } catch (error) {
+    if (connection) await connection.rollback().catch(() => {});
     next(error);
+  } finally {
+    if (connection) connection.release();
   }
 });
 
@@ -412,8 +509,8 @@ app.get('/api/arrival-checks', async (req, res, next) => {
       filters.push('`UpdateTime` >= ?');
       values.push(mysqlDateTime(req.query.updatedSince));
     }
-    const limit = Math.min(Math.max(Number(req.query.limit) || 500, 1), 5000);
-    const offset = Math.min(Math.max(Math.floor(Number(req.query.offset) || 0), 0), 1000000);
+    const limit = queryInteger(req.query.limit, 'limit', { min: 1, max: 5000, fallback: 500 });
+    const offset = queryInteger(req.query.offset, 'offset', { min: 0, max: 1000000, fallback: 0 });
     const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
     const [rows] = await pool.query(
       `SELECT * FROM \`Arrival_Check_Tmp\` ${where} ORDER BY \`PalletNo\`, \`SackNo\` LIMIT ? OFFSET ?`,
@@ -572,9 +669,9 @@ app.put('/api/containers/:containerNo', async (req, res, next) => {
         'UPDATE `Containers` SET `ContainerNo` = ?, `UserID` = ?, `UpdateTime` = CURRENT_TIMESTAMP WHERE `ContainerNo` = ?',
         [containerNo, userId, oldNo],
       );
+      // affectedRows menghitung baris yang cocok (flag FOUND_ROWS mysql2), jadi 0 = nomor lama tidak ada.
       if (result.affectedRows === 0) {
-        const [rows] = await pool.query('SELECT 1 FROM `Containers` WHERE `ContainerNo` = ?', [containerNo]);
-        if (!rows.length) return res.status(404).json({ ok: false, error: 'Container No tidak ditemukan' });
+        return res.status(404).json({ ok: false, error: 'Container No tidak ditemukan' });
       }
     } catch (error) {
       if (error.code === 'ER_DUP_ENTRY') {
@@ -719,7 +816,7 @@ app.use((error, req, res, next) => {
   res.status(status).json({
     ok: false,
     error: status >= 500 ? 'Terjadi kesalahan pada server' : error.message,
-    ...(status >= 500 && process.env.NODE_ENV !== 'production'
+    ...(status >= 500 && config.exposeErrorDetail
       ? { detail: error.message }
       : {}),
   });

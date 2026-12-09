@@ -19,8 +19,8 @@ foto) untuk memeriksa data yang sudah masuk tanpa membuka HeidiSQL/phpMyAdmin.
 API_WH/
 ├─ src/
 │  ├─ app.js       # routes, validasi, middleware auth + error, static serving
-│  ├─ ConDB.js     # pengaturan koneksi DB + pool MySQL (ubah koneksi di sini)
-│  ├─ config.js    # baca .env (PORT, API_TOKEN, batas ukuran, pallet list)
+│  ├─ ConDB.js     # pool MySQL dari config.db (tanpa kredensial di kode)
+│  ├─ config.js    # baca .env (PORT, DB_*, API_TOKEN, CORS, batas ukuran, pallet list)
 │  ├─ db.js        # skema CREATE TABLE IF NOT EXISTS + migrasi
 │  └─ server.js    # entrypoint: initSchema lalu listen, graceful shutdown
 ├─ public/
@@ -50,27 +50,36 @@ API_WH/
 └─ README.md       # panduan singkat
 ```
 
-## Konfigurasi (`src/config.js`, `src/ConDB.js`)
-Konfigurasi umum dibaca dari `.env` di root project. Koneksi database (host, port,
-user, password, nama DB, pool) diatur langsung di `src/ConDB.js` — ubah di file
-itu bila server database berubah. Nilai `DB_*` lama di `.env` sudah tidak dipakai.
+## Konfigurasi (`src/config.js`)
+Semua konfigurasi, termasuk koneksi database, dibaca dari `.env` di root project
+(template: `.env.example`). Jangan menulis host/user/password database di kode.
 
 | Key | Default | Keterangan |
 | --- | --- | --- |
+| `NODE_ENV` | development | `development` = detail error SQL ikut di respons 500 |
 | `PORT` | 8080 | Port HTTP |
-| `HOST` | 0.0.0.0 | Agar bisa diakses HP di LAN |
+| `HOST` | 0.0.0.0 | Agar bisa diakses HP di LAN; `127.0.0.1` bila di balik nginx |
+| `DB_HOST`/`DB_PORT` | 127.0.0.1/3306 | Server MySQL |
+| `DB_USER`/`DB_PASSWORD` | root/(kosong) | Pakai user khusus aplikasi, plugin `mysql_native_password` |
+| `DB_NAME` | scanwh | Nama database |
+| `DB_POOL_SIZE` | 10 | Connection limit |
+| `DB_CONNECT_RETRIES` | 10 | Percobaan koneksi saat start (jeda `DB_CONNECT_RETRY_DELAY_MS`, 3000) |
+| `CORS_ORIGINS` | (kosong) | Origin browser lain yang diizinkan; kosong = CORS mati |
+| `TRUST_PROXY` | (kosong) | Setelan `trust proxy` Express saat di balik nginx |
 | `PALLET_LIST_TABLE` | `Containers` | Tabel sumber GET `/api/listing-pallets` (wajib punya kolom `IsArrivalCheck`) |
 | `PALLET_LIST_COLUMN` | `ContainerNo` | Kolom sumber daftar container |
 | `API_TOKEN` | (kosong) | Jika diisi, semua `/api/*` (kecuali health) wajib token |
 | `PHOTO_MAX_BYTES` | 8388608 | Batas 1 foto setelah base64 di-decode |
 | `BODY_LIMIT` | 40mb | Batas payload JSON |
 
-Konfigurasi aktif saat ini: MySQL remote `192.168.0.23:3306`, user `root`,
-database `opration` (lihat `src/ConDB.js`).
+Konfigurasi aktif ada di `.env` masing-masing mesin (tidak di-commit). Deploy
+produksi Linux memakai `docker-compose.yml` (API + MySQL khusus) dan
+`deploy/nginx-apiwh.conf`; lihat README bagian "Deploy produksi".
 
 ## Skema Database
-Tabel `Arrival_Check_*` dan `Containers` dibuat otomatis saat start. Tabel
-`Pallet_Listing` dan `Container_Active` **tidak** lagi dibuat otomatis oleh API.
+Tabel `Arrival_Check_*`, `Containers`, dan `Pallet_Listing` dibuat otomatis saat
+start bila belum ada (tabel yang sudah ada tidak diubah). `Container_Active` tidak
+dibuat otomatis.
 `Arrival_Check_Tmp` — PK (`PalletNo`, `SackNo`)
 - `PalletNo` VARCHAR(11), `SackNo` TINYINT UNSIGNED
 - `UserID` VARCHAR(100), `Addtime` DATETIME, `UpdateTime` DATETIME
@@ -97,10 +106,11 @@ Tabel `Arrival_Check_*` dan `Containers` dibuat otomatis saat start. Tabel
 `Pallet_Listing` — PK (`PalletNo`)
 - Daftar container yang dikirim APK lewat `POST /api/listing-pallets`; `UserID`, `UpdateTime`.
 - Ikut digabungkan pada `GET /api/listing-pallets` (tetap disaring `IsArrivalCheck = 0`).
-- Tidak dibuat otomatis oleh API; pastikan tabelnya sudah ada di database.
+- Dibuat otomatis (`CREATE TABLE IF NOT EXISTS`) agar database baru langsung bisa dipakai.
 
 Pool memakai `dateStrings: true` supaya DATETIME dikembalikan sebagai string
-`YYYY-MM-DD HH:mm:ss` (konsisten dengan payload ekspor aplikasi).
+`YYYY-MM-DD HH:mm:ss` (konsisten dengan payload ekspor aplikasi), dan
+`decimalNumbers: true` supaya DECIMAL dikembalikan sebagai angka JSON.
 
 ## Endpoint
 Semua response JSON `{ ok: true, ... }`; error `{ ok: false, error }`.
@@ -226,17 +236,21 @@ berikut:
   Data Arrival Check hanya ditampilkan; pembuatan/pembaruan dilakukan lewat
   `POST /api/arrival-checks` dari APK atau klien API. Tidak ada endpoint DELETE.
 
-UI halaman web belum mengirim header token. Karena itu, bila `API_TOKEN` diisi,
-permintaan API dari UI akan menerima 401 sampai UI ditambah dukungan input/token.
-Jangan menonaktifkan token untuk jaringan yang tidak tepercaya hanya agar UI bisa
-memuat data.
+UI halaman web mengirim token lewat `public/auth.js` (`ScanWHAuth.apiFetch`): saat
+server menjawab 401, browser meminta token sekali lalu menyimpannya di localStorage
+(`scanwh.apiToken`). Tombol **Token API** di header untuk mengganti/menghapus token.
 
 ### Aturan validasi (di `src/app.js`)
 - `PalletNo`: wajib, di-trim, uppercase, maks 11 karakter.
 - `SackNo`: integer 1..20.
-- Field Qty: angka >= 0 dan integer; field Kg: angka >= 0; kosong => `NULL`.
-- `UpdateTime`/`Addtime`: format `YYYY-MM-DD HH:mm:ss` atau ISO `T`; default sekarang.
-  `Addtime` tidak ikut di-update saat upsert ulang.
+- Field Qty: bilangan bulat 0..2147483647; field Kg: angka 0..99999999.99; hanya angka
+  JSON atau teks angka desimal; kosong/null => `NULL`. Selain itu 400.
+- `UpdateTime`/`Addtime`/`updatedSince`: `YYYY-MM-DD HH:mm[:ss[.fff]]` atau ISO; tanggal
+  mustahil ditolak 400; zona `Z`/`+hh:mm` dikonversi ke waktu lokal server (`TZ`);
+  default sekarang. `Addtime` tidak ikut di-update saat upsert ulang.
+- `limit` 1..5000 (default 500), `offset` 0..1000000; selain bilangan bulat => 400.
+- POST record + optional defect + sync `IsArrivalCheck` berjalan dalam satu transaksi.
+- Optional defect dengan `qty` dan `kg` null/kosong => baris defect itu dihapus.
 - Nama optional defect: maks 64 karakter, hanya `A-Za-z0-9 ._-/&()`, wajib.
 - Foto: `Type` 1..64 karakter `[A-Za-z0-9 ._\-/&()]` (boleh nama optional defect), Mime hanya `image/jpeg|png|webp`,
   Base64 valid, ukuran <= `PHOTO_MAX_BYTES`.
@@ -275,8 +289,7 @@ memuat data.
     optional defect miliknya.
 - Status koneksi DB (health) di kanan atas, refresh tiap 30 detik.
 - Opsional "Muat ulang otomatis tiap 10 detik".
-- UI belum mengirim token. Jika `API_TOKEN` diisi, halaman akan 401 — untuk
-  sementara kosongkan token atau tambahkan input token di UI (belum dibuat).
+- Token API: lihat `public/auth.js`; semua fetch UI lewat `window.ScanWHAuth.apiFetch`.
 
 ## Alur Data dari Aplikasi Flutter
 - Aplikasi (Setting) diisi URL API + token, lalu setiap simpan/autosave Arrival

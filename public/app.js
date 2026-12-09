@@ -80,7 +80,7 @@ function formatValue(column, value) {
 }
 
 async function api(path) {
-  const response = await fetch(path, { headers: { Accept: 'application/json' } });
+  const response = await window.ScanWHAuth.apiFetch(path, { headers: { Accept: 'application/json' } });
   let body = null;
   try {
     body = await response.json();
@@ -94,7 +94,7 @@ async function api(path) {
 }
 
 async function apiSend(path, payload) {
-  const response = await fetch(path, {
+  const response = await window.ScanWHAuth.apiFetch(path, {
     method: 'POST',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -112,7 +112,7 @@ async function apiSend(path, payload) {
 }
 
 async function apiDelete(path) {
-  const response = await fetch(path, { method: 'DELETE', headers: { Accept: 'application/json' } });
+  const response = await window.ScanWHAuth.apiFetch(path, { method: 'DELETE', headers: { Accept: 'application/json' } });
   let body = null;
   try {
     body = await response.json();

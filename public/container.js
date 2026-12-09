@@ -56,7 +56,7 @@ function escapeHtml(value) {
 }
 
 async function request(path, options = {}) {
-  const response = await fetch(path, {
+  const response = await window.ScanWHAuth.apiFetch(path, {
     ...options,
     headers: { Accept: 'application/json', ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...options.headers },
   });

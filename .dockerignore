@@ -1,0 +1,10 @@
+.git
+.env
+.env.*
+node_modules
+logs
+dist
+.build
+.runtime
+installer
+*.log

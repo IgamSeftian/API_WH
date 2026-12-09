@@ -4,9 +4,12 @@ REST API untuk menerima data **Arrival Check** dari aplikasi ScanWH (Flutter) da
 menyimpannya ke MySQL pada tabel `Arrival_Check_Tmp` (dan `Arrival_Check_Photos`
 untuk foto). Skema tabel sama dengan menu **Export Data > SQL** di aplikasi.
 
-Koneksi database (host/port/user/password/nama DB) dipusatkan di `src/ConDB.js`.
-Ubah langsung di file itu bila server database berubah (nilai `DB_*` di `.env`
-tidak dipakai lagi).
+Semua konfigurasi, termasuk koneksi database (`DB_HOST`, `DB_PORT`, `DB_USER`,
+`DB_PASSWORD`, `DB_NAME`), dibaca dari `.env` (lihat `.env.example`). Jangan menulis
+kredensial di kode; `.env` tidak di-commit.
+
+Untuk deploy produksi di server Linux dengan subdomain, lihat bagian
+[Deploy produksi (Docker + nginx)](#deploy-produksi-docker--nginx).
 
 ## Menjalankan
 
@@ -73,6 +76,15 @@ Field record yang diterima sama dengan payload ekspor JSON ScanWH:
 `ngUsQty`, `ngUsKg`, `ngNemQty`, `ngNemKg`, `UserID`, `Addtime`, `UpdateTime`.
 Nama PascalCase (`PalletNo`, `SackNo`) juga diterima. Field Qty/KG yang tidak dikirim dianggap `NULL` (snapshot penuh, untuk kompatibilitas APK lama). `grossKg` yang tidak dikirim atau `null` mempertahankan nilai server; kirim angka untuk mengubahnya. `Addtime` tidak berubah saat record di-upsert ulang. POST tidak melakukan deteksi konflik versi, jadi APK lintas perangkat perlu GET dahulu lalu mengirim snapshot lengkap beserta `grossKg`.
 
+Aturan validasi dan penyimpanan:
+
+- Qty harus bilangan bulat 0–2147483647, Kg angka 0–99999999.99 (angka JSON atau teks angka seperti `"0.5"`). Nilai lain (boolean, `"0x10"`, terlalu besar) ditolak **400**, bukan 500.
+- `UpdateTime`/`Addtime`/`updatedSince`: `YYYY-MM-DD HH:mm[:ss]` atau ISO 8601. Tanggal yang mustahil (mis. bulan 13) ditolak 400. Waktu dengan zona (`Z`, `+07:00`) dikonversi ke waktu lokal server (`TZ`); tanpa zona dianggap sudah waktu lokal.
+- `limit` harus bilangan bulat 1–5000 dan `offset` 0–1000000; selain itu 400.
+- Record, optional defect, dan status `IsArrivalCheck` disimpan dalam **satu transaksi**: bila ada yang gagal, tidak ada yang tersimpan.
+- Optional defect yang dikirim dengan `qty` **dan** `kg` kosong/`null` **dihapus** dari server (respons `optionalDefectsDeleted`). Defect yang tidak dikirim sama sekali tetap dibiarkan.
+- Angka DECIMAL (`grossKg`, `...Kg`, `kg` defect, `BeratAwal`) dikembalikan sebagai angka JSON (`17.9`), bukan teks.
+
 GET daftar record menyertakan `optionalDefects` sebagai object `{ nama: { qty, kg } }` (kosong bila tidak ada), dan tetap membatasi hasil maksimum 5000 dengan urutan `PalletNo`, `SackNo`. Satu record GET juga menyertakan field tersebut. Daftar pallet dinormalisasi trim/uppercase dan duplikat dihapus; sumber master diatur melalui `PALLET_LIST_TABLE` dan `PALLET_LIST_COLUMN` di `.env`, digabung dengan isi `Pallet_Listing` (hasil `POST /api/listing-pallets` dari APK). `Containers.IsArrivalCheck` otomatis menjadi 1 saat APK mengirim data Standard (`ngNetoQty` dan `ngNetoKg`), dan `GET /api/listing-pallets` hanya mengirim container yang masih bernilai 0.
 
 ### Verifikasi sinkronisasi dua perangkat
@@ -114,9 +126,55 @@ Arrival Check mengirim data ke API secara otomatis (debounce ±2 detik).
 Foto diunggah sekali per berkas; jika server tidak terjangkau, data tetap
 tersimpan lokal dan akan dicoba lagi pada penyimpanan berikutnya.
 
+### Token di halaman web
+
+Bila `API_TOKEN` diisi, halaman web (`/` dan `/api/container`) meminta token sekali
+saat server menjawab 401, lalu menyimpannya di browser (localStorage). Tombol
+**Token API** di header untuk mengganti atau menghapus token (kosongkan isian).
+
+## Deploy produksi (Docker + nginx)
+
+Untuk server Linux yang sudah punya Docker, nginx, dan certbot. API dan MySQL
+khusus berjalan di Docker Compose; API hanya listen di `127.0.0.1:18080` dan
+MySQL tidak di-publish ke host, jadi akses dari luar hanya lewat nginx (HTTPS).
+
+1. DNS: record `A` subdomain (mis. `apiwh`) ke IP publik server.
+2. Ambil kode dan isi konfigurasi:
+   ```bash
+   sudo git clone https://github.com/IgamSeftian/API_WH.git /opt/api_wh
+   cd /opt/api_wh
+   cp .env.example .env
+   openssl rand -hex 24   # pakai sebagai API_TOKEN
+   nano .env              # isi API_TOKEN, DB_USER, DB_PASSWORD, MYSQL_ROOT_PASSWORD
+   ```
+3. Jalankan:
+   ```bash
+   docker compose up -d --build
+   docker compose ps                       # api & mysql harus healthy
+   curl http://127.0.0.1:18080/api/health
+   ```
+4. nginx + HTTPS: salin `deploy/nginx-apiwh.conf` ke
+   `/etc/nginx/sites-available/apiwh`, sesuaikan `server_name`, lalu:
+   ```bash
+   sudo ln -s /etc/nginx/sites-available/apiwh /etc/nginx/sites-enabled/
+   sudo nginx -t && sudo systemctl reload nginx
+   sudo certbot --nginx -d apiwh.saprodi.click
+   ```
+5. APK: URL `https://apiwh.saprodi.click` dan token yang sama dengan `API_TOKEN`.
+
+Update versi: `git pull && docker compose up -d --build`. Log: `docker compose logs -f api`.
+Backup database: `docker compose exec mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqldump -uroot --single-transaction scanwh' > backup.sql`.
+
+Catatan: user MySQL dibuat otomatis dari `DB_USER`/`DB_PASSWORD` hanya saat volume
+`mysql-data` masih kosong (start pertama). Mengubah nilai itu kemudian tidak
+mengubah user yang sudah ada.
+
 ## Catatan
 
 - Base64 foto disimpan di `Arrival_Check_Photos.Base64` (LONGTEXT). Batas ukuran
   per foto diatur `PHOTO_MAX_BYTES` (default 8 MB).
 - Payload maksimum `BODY_LIMIT` (default 40 MB) untuk mengakomodasi beberapa foto.
 - Untuk produksi, jalankan di balik reverse proxy HTTPS dan isi `API_TOKEN`.
+- CORS mati secara default (APK tidak butuh CORS). Isi `CORS_ORIGINS` hanya bila
+  ada aplikasi web di domain lain yang memanggil API ini.
+- Detail error SQL hanya dikirim ke klien bila `NODE_ENV=development`.

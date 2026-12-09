@@ -245,3 +245,21 @@ td.dim { color: var(--muted); }
   .card { padding: 14px; }
   .filters input { width: 130px; }
 }
+
+/* Dialog token API (public/auth.js). */
+.token-dialog {
+  position: fixed; inset: 0; z-index: 1000;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(15, 23, 42, 0.45); padding: 16px;
+}
+.token-dialog__box {
+  width: min(420px, 100%); background: var(--card); border-radius: 12px;
+  padding: 20px; box-shadow: 0 20px 40px rgba(15, 23, 42, 0.25);
+}
+.token-dialog__box h2 { margin: 0 0 8px; font-size: 17px; }
+.token-dialog__box p { margin: 0 0 12px; color: var(--muted); line-height: 1.45; }
+.token-dialog__box input {
+  width: 100%; padding: 9px 10px; border: 1px solid var(--line);
+  border-radius: 8px; font: inherit;
+}
+.token-dialog__actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }

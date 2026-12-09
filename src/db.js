@@ -58,11 +58,22 @@ CREATE TABLE IF NOT EXISTS \`Containers\` (
   PRIMARY KEY (\`ContainerNo\`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`;
 
+// Daftar container yang dikirim APK (POST /api/listing-pallets). Dibuat bila belum ada
+// agar database baru (mis. deploy Docker) langsung bisa dipakai; tabel lama tidak diubah.
+const CREATE_PALLET_LISTING_TABLE = `
+CREATE TABLE IF NOT EXISTS \`Pallet_Listing\` (
+  \`PalletNo\` VARCHAR(11) NOT NULL,
+  \`UserID\` VARCHAR(100) NOT NULL,
+  \`UpdateTime\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (\`PalletNo\`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`;
+
 async function initSchema() {
   await pool.query(CREATE_ARRIVAL_TABLE);
   await pool.query(CREATE_PHOTOS_TABLE);
   await pool.query(CREATE_OPTIONAL_DEFECTS_TABLE);
   await pool.query(CREATE_CONTAINERS_TABLE);
+  await pool.query(CREATE_PALLET_LISTING_TABLE);
   // Database lama mungkin belum punya kolom IsArrivalCheck; CREATE TABLE tidak mengubah tabel yang sudah ada.
   const [isArrivalCheckColumns] = await pool.query(
     'SHOW COLUMNS FROM `Containers` LIKE ?',
