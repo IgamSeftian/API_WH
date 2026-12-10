@@ -1,0 +1,158 @@
+'use strict';
+
+const form = document.getElementById('userForm');
+const userIdInput = document.getElementById('userId');
+const passwordInput = document.getElementById('password');
+const formTitle = document.getElementById('formTitle');
+const saveButton = document.getElementById('saveButton');
+const cancelButton = document.getElementById('cancelButton');
+const countLabel = document.getElementById('countLabel');
+const rowsElement = document.getElementById('userRows');
+const emptyState = document.getElementById('emptyState');
+const message = document.getElementById('message');
+const addButton = document.getElementById('addButton');
+const userModal = document.getElementById('userModal');
+const modalClose = document.getElementById('modalClose');
+let users = [];
+let editingId = null;
+
+function escapeHtml(value) {
+  return String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+}
+
+async function request(path, options = {}) {
+  const response = await fetch(path, {
+    ...options,
+    headers: { Accept: 'application/json', ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...options.headers },
+  });
+  let body;
+  try { body = await response.json(); } catch { throw new Error(`Respons tidak valid (${response.status})`); }
+  if (!response.ok || body.ok === false) throw new Error(body.error || `Permintaan gagal (${response.status})`);
+  return body;
+}
+
+function showMessage(text, kind = '') {
+  message.textContent = text;
+  message.className = `form-message ${kind}`;
+}
+
+function render() {
+  countLabel.textContent = `${users.length} user`;
+  emptyState.hidden = users.length > 0;
+  rowsElement.innerHTML = users.map((item) => {
+    const id = escapeHtml(item.UserID);
+    return `<tr>
+      <td><strong>${id}</strong></td>
+      <td>${escapeHtml(item.Addtime || '—')}</td>
+      <td>${escapeHtml(item.UpdateTime || '—')}</td>
+      <td><div class="row-actions">
+        <button type="button" class="btn" data-action="edit" data-id="${id}">Edit / Password</button>
+        <button type="button" class="btn btn--danger" data-action="delete" data-id="${id}">Hapus</button>
+      </div></td>
+    </tr>`;
+  }).join('');
+}
+
+async function loadUsers() {
+  countLabel.textContent = 'Memuat…';
+  try {
+    const body = await request('/api/users');
+    users = body.users || [];
+    render();
+  } catch (error) {
+    countLabel.textContent = 'Gagal memuat';
+    showMessage(`Gagal mengambil daftar user: ${error.message}`, 'error');
+  }
+}
+
+function openUserModal(item = null) {
+  editingId = item ? item.UserID : null;
+  form.reset();
+  if (item) {
+    userIdInput.value = item.UserID;
+    formTitle.textContent = `Edit ${item.UserID}`;
+    saveButton.textContent = 'Simpan Perubahan';
+    cancelButton.hidden = false;
+  } else {
+    formTitle.textContent = 'Tambah User';
+    saveButton.textContent = 'Tambah';
+    cancelButton.hidden = true;
+  }
+  userModal.hidden = false;
+  passwordInput.focus();
+}
+
+function closeUserModal() {
+  userModal.hidden = true;
+  editingId = null;
+  form.reset();
+  formTitle.textContent = 'Tambah User';
+  saveButton.textContent = 'Tambah';
+  cancelButton.hidden = true;
+}
+
+form.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const userId = userIdInput.value.trim();
+  const password = passwordInput.value;
+  if (!userId || !password) return;
+  saveButton.disabled = true;
+  try {
+    if (editingId) {
+      await request(`/api/users/${encodeURIComponent(editingId)}`, {
+        method: 'PUT', body: JSON.stringify({ UserID: userId, Password: password }),
+      });
+      showMessage('User berhasil diperbarui.', 'success');
+    } else {
+      await request('/api/users', {
+        method: 'POST', body: JSON.stringify({ UserID: userId, Password: password }),
+      });
+      showMessage('User berhasil ditambahkan.', 'success');
+    }
+    closeUserModal();
+    await loadUsers();
+  } catch (error) {
+    showMessage(error.message, 'error');
+  } finally {
+    saveButton.disabled = false;
+  }
+});
+
+addButton.addEventListener('click', () => openUserModal());
+modalClose.addEventListener('click', closeUserModal);
+cancelButton.addEventListener('click', closeUserModal);
+userModal.addEventListener('click', (event) => {
+  if (event.target === userModal) closeUserModal();
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !userModal.hidden) closeUserModal();
+});
+document.getElementById('refreshButton').addEventListener('click', loadUsers);
+
+rowsElement.addEventListener('click', async (event) => {
+  const button = event.target.closest('button[data-action]');
+  if (!button) return;
+  const item = users.find((entry) => entry.UserID === button.dataset.id);
+  if (!item) return;
+  if (button.dataset.action === 'edit') {
+    openUserModal(item);
+    return;
+  }
+  if (button.dataset.action === 'delete') {
+    if (!window.confirm(`Apakah anda yakin menghapus user ini?\n\n${item.UserID}`)) return;
+    button.disabled = true;
+    try {
+      await request(`/api/users/${encodeURIComponent(item.UserID)}`, { method: 'DELETE' });
+      if (editingId === item.UserID) closeUserModal();
+      showMessage(`User ${item.UserID} berhasil dihapus.`, 'success');
+      await loadUsers();
+    } catch (error) {
+      showMessage(error.message, 'error');
+    } finally {
+      button.disabled = false;
+    }
+  }
+});
+
+loadUsers();

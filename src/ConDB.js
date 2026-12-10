@@ -7,7 +7,7 @@ const connection = {
   host: '192.168.0.23',
   port: 3306,
   user: 'root',
-  password: 'marl',
+  password: '',
   database: 'opration',
   connectionLimit: 10,
 };

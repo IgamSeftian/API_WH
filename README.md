@@ -35,6 +35,7 @@ Semua endpoint mengembalikan JSON. Jika `API_TOKEN` diisi, sertakan header
 | Method | Path | Keterangan |
 | --- | --- | --- |
 | GET | `/api/health` | Status server dan koneksi database. |
+| GET | `/api/login` | Validasi akun operator (publik). Body JSON: `{ "UserID": "igam", "Password": "123" }`. |
 | GET | `/api/apk-sync-notes` | Dokumen Markdown panduan sinkronisasi untuk APK. |
 | POST | `/api/arrival-checks` | Upsert satu/banyak record. Body: `{ "UserID": "igam", "records": [...] }`. |
 | POST | `/api/arrival-checks/photos` | Upsert foto. Body: `{ "UserID": "igam", "photos": [{ "PalletNo", "SackNo", "Type", "Mime", "Base64" }] }`. |
@@ -119,4 +120,7 @@ tersimpan lokal dan akan dicoba lagi pada penyimpanan berikutnya.
 - Base64 foto disimpan di `Arrival_Check_Photos.Base64` (LONGTEXT). Batas ukuran
   per foto diatur `PHOTO_MAX_BYTES` (default 8 MB).
 - Payload maksimum `BODY_LIMIT` (default 40 MB) untuk mengakomodasi beberapa foto.
+- Setiap push/get/update/delete dari APK dicatat ke tabel `TraceLog`
+  (`Tipe`, `Deskripsi` berisi kode mentahan yang dikirim, `Addtime`).
+  Matikan dengan `TRACE_LOG=0`; batasi panjang dengan `TRACE_MAX_CHARS`.
 - Untuk produksi, jalankan di balik reverse proxy HTTPS dan isi `API_TOKEN`.

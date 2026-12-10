@@ -1,3 +1,4 @@
+const config = require('./config');
 const { pool } = require('./ConDB');
 
 // Skema sama dengan yang dihasilkan menu Export Data (SQL) di aplikasi ScanWH.
@@ -58,11 +59,45 @@ CREATE TABLE IF NOT EXISTS \`Containers\` (
   PRIMARY KEY (\`ContainerNo\`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`;
 
+// Jejak aktivitas API (push/get/update dari APK). Deskripsi memuat kode mentahan
+// yang dikirim APK, dipotong sesuai TRACE_MAX_CHARS.
+const CREATE_TRACE_LOG_TABLE = `
+CREATE TABLE IF NOT EXISTS \`TraceLog\` (
+  \`Id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  \`Tipe\` VARCHAR(16) NOT NULL,
+  \`Deskripsi\` LONGTEXT NULL,
+  \`Addtime\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (\`Id\`),
+  KEY \`idx_TraceLog_Addtime\` (\`Addtime\`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`;
+
+// Akun operator untuk GET /api/login. Password disimpan apa adanya (plain text)
+// sesuai kebutuhan internal; jangan pakai di jaringan terbuka.
+const CREATE_USERS_TABLE = `
+CREATE TABLE IF NOT EXISTS \`Users\` (
+  \`UserID\` VARCHAR(100) NOT NULL,
+  \`Password\` VARCHAR(100) NOT NULL,
+  \`Addtime\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  \`UpdateTime\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (\`UserID\`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`;
+
 async function initSchema() {
   await pool.query(CREATE_ARRIVAL_TABLE);
   await pool.query(CREATE_PHOTOS_TABLE);
   await pool.query(CREATE_OPTIONAL_DEFECTS_TABLE);
   await pool.query(CREATE_CONTAINERS_TABLE);
+  await pool.query(CREATE_TRACE_LOG_TABLE);
+  await pool.query(CREATE_USERS_TABLE);
+  // Seed satu akun default hanya bila tabel Users masih kosong, supaya APK bisa
+  // login setelah instalasi. Akun lain ditambah langsung lewat SQL.
+  const [userCount] = await pool.query('SELECT COUNT(*) AS `total` FROM `Users`');
+  if (Number(userCount[0]?.total || 0) === 0) {
+    await pool.query('INSERT INTO `Users` (`UserID`, `Password`) VALUES (?, ?)', [
+      config.defaultLoginUser,
+      config.defaultLoginPassword,
+    ]);
+  }
   // Database lama mungkin belum punya kolom IsArrivalCheck; CREATE TABLE tidak mengubah tabel yang sudah ada.
   const [isArrivalCheckColumns] = await pool.query(
     'SHOW COLUMNS FROM `Containers` LIKE ?',

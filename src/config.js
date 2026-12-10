@@ -15,4 +15,10 @@ module.exports = {
   // Sumber GET /api/listing-pallets; tabel ini wajib punya kolom IsArrivalCheck.
   palletListTable: env.PALLET_LIST_TABLE || 'Containers',
   palletListColumn: env.PALLET_LIST_COLUMN || 'ContainerNo',
+  // Akun default di tabel Users, hanya diisi saat tabel masih kosong.
+  defaultLoginUser: (env.DEFAULT_LOGIN_USER || 'igam').trim(),
+  defaultLoginPassword: env.DEFAULT_LOGIN_PASSWORD || '123',
+  // Pencatatan TraceLog: bisa dimatikan dan dibatasi panjang Deskripsi.
+  traceEnabled: !['0', 'false', 'off'].includes(String(env.TRACE_LOG || '1').trim().toLowerCase()),
+  traceMaxChars: Number(env.TRACE_MAX_CHARS || 20000),
 };

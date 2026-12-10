@@ -8,7 +8,59 @@ const app = express();
 
 app.disable('x-powered-by');
 app.use(cors());
-app.use(express.json({ limit: config.bodyLimit }));
+// verify menyimpan body mentahan agar bisa dicatat ke TraceLog apa adanya.
+app.use(express.json({
+  limit: config.bodyLimit,
+  verify: (req, res, buf) => { req.rawBody = buf; },
+}));
+
+const TRACE_TYPES = { GET: 'GET', POST: 'PUSH', PUT: 'UPDATE', PATCH: 'UPDATE', DELETE: 'DELETE' };
+
+function truncateTrace(text, max) {
+  if (!max || text.length <= max) return text;
+  return `${text.slice(0, max)}...[dipotong ${text.length - max} karakter]`;
+}
+
+// Sembunyikan password sebelum body dicatat; jangan simpan rahasia di log.
+function sanitizeTraceBody(text) {
+  const redact = (value) => {
+    if (Array.isArray(value)) return value.map(redact);
+    if (value && typeof value === 'object') {
+      const result = {};
+      for (const [key, item] of Object.entries(value)) {
+        result[key] = /password/i.test(key) ? '***' : redact(item);
+      }
+      return result;
+    }
+    return value;
+  };
+  try {
+    return JSON.stringify(redact(JSON.parse(text)));
+  } catch {
+    return text.replace(/("?password"?\s*[:=]\s*)"[^"]*"/gi, '$1"***"');
+  }
+}
+
+// Catat setiap push/get/update (dan delete) dari APK ke tabel TraceLog,
+// termasuk body mentahan yang dikirim. Health dilewati agar log tidak penuh.
+app.use('/api', (req, res, next) => {
+  if (!config.traceEnabled || req.path === '/health') return next();
+  const started = Date.now();
+  res.on('finish', () => {
+    const parts = [
+      `${req.method} ${req.originalUrl} -> ${res.statusCode} (${Date.now() - started} ms)`,
+    ];
+    if (req.rawBody && req.rawBody.length) {
+      parts.push(`Body: ${sanitizeTraceBody(req.rawBody.toString('utf8'))}`);
+    }
+    const deskripsi = truncateTrace(parts.join('\n'), config.traceMaxChars);
+    pool.query('INSERT INTO `TraceLog` (`Tipe`, `Deskripsi`) VALUES (?, ?)', [
+      TRACE_TYPES[req.method] || req.method,
+      deskripsi,
+    ]).catch((error) => console.error('[ScanWH API] Gagal menulis TraceLog:', error.message));
+  });
+  return next();
+});
 // Halaman kelola container: browser (Accept text/html) mendapat halaman,
 // klien API tetap mendapat JSON dari handler /api/container di bawah.
 app.get('/api/container', (req, res, next) => {
@@ -18,6 +70,12 @@ app.get('/api/container', (req, res, next) => {
 // URL lama dialihkan ke lokasi baru.
 app.get('/Countainer', (req, res) => {
   res.redirect(302, '/api/container');
+});
+// Halaman kelola user: browser (Accept text/html) mendapat halaman,
+// klien API tetap mendapat JSON dari handler /api/user di bawah.
+app.get('/api/user', (req, res, next) => {
+  if (!(req.get('accept') || '').includes('text/html')) return next();
+  return res.sendFile(path.join(__dirname, '..', 'public', 'user.html'));
 });
 // Halaman data (grid Arrival Check + foto).
 app.use(express.static(path.join(__dirname, '..', 'public')));
@@ -341,6 +399,32 @@ app.get('/api/health', async (req, res) => {
   }
 });
 
+// Login operator: publik seperti /api/health agar bisa dipakai sebelum sesi ada.
+// APK mengirim GET dengan body JSON { UserID, Password }.
+app.get('/api/login', async (req, res, next) => {
+  try {
+    const body = req.body || {};
+    const userId = String(pick(body, 'UserID', 'userId', 'Username', 'username') ?? '').trim();
+    const password = String(pick(body, 'Password', 'password') ?? '');
+    if (!userId || !password) {
+      return res.status(400).json({ status: 'Gagal', Msg: 'UserID dan Password wajib diisi' });
+    }
+    const [rows] = await pool.query(
+      'SELECT `Password` FROM `Users` WHERE `UserID` = ? LIMIT 1',
+      [userId],
+    );
+    if (rows.length === 0) {
+      return res.json({ status: 'Gagal', Msg: 'User tidak ditemukan' });
+    }
+    if (String(rows[0].Password) !== password) {
+      return res.json({ status: 'Gagal', Msg: 'Password Salah' });
+    }
+    return res.json({ status: 'Sukses', Msg: 'Login berhasil' });
+  } catch (error) {
+    return next(error);
+  }
+});
+
 app.use('/api', auth);
 
 // Panduan sinkronisasi yang bisa dibaca klien APK atau alat bantu pengembangan.
@@ -640,6 +724,100 @@ app.post('/api/containers/:containerNo/deactivate', async (req, res, next) => {
     await pool.query('UPDATE `Containers` SET `IsActive` = 0 WHERE `ContainerNo` = ?', [containerNo]);
     const [container] = await pool.query('SELECT `ContainerNo`, `UserID`, `IsActive`, `IsArrivalCheck`, `Addtime`, `UpdateTime` FROM `Containers` WHERE `ContainerNo` = ?', [containerNo]);
     return res.json({ ok: true, container: container[0] });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// Kelola akun operator (tabel Users). Password dikirim/diubah lewat endpoint ini;
+// daftar user tidak pernah mengembalikan password.
+function validateUserId(value) {
+  const userId = String(value ?? '').trim();
+  if (!userId) throw new ValidationError('UserID wajib diisi');
+  if (userId.length > 100) throw new ValidationError('UserID maksimal 100 karakter');
+  return userId;
+}
+
+function validatePassword(value) {
+  const password = String(value ?? '');
+  if (!password) throw new ValidationError('Password wajib diisi');
+  if (password.length > 100) throw new ValidationError('Password maksimal 100 karakter');
+  return password;
+}
+
+app.get('/api/users', async (req, res, next) => {
+  try {
+    const [users] = await pool.query(
+      'SELECT `UserID`, `Addtime`, `UpdateTime` FROM `Users` ORDER BY `UserID`',
+    );
+    res.json({ ok: true, count: users.length, users });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Alias JSON untuk /api/user (halaman HTML ditangani lebih awal untuk browser).
+app.get('/api/user', (req, res) => {
+  res.redirect(307, '/api/users');
+});
+
+app.post('/api/users', async (req, res, next) => {
+  try {
+    const body = req.body || {};
+    const userId = validateUserId(pick(body, 'UserID', 'userId', 'Username', 'username'));
+    const password = validatePassword(pick(body, 'Password', 'password'));
+    try {
+      await pool.query('INSERT INTO `Users` (`UserID`, `Password`) VALUES (?, ?)', [userId, password]);
+    } catch (error) {
+      if (error.code === 'ER_DUP_ENTRY') {
+        return res.status(409).json({ ok: false, error: 'UserID sudah terdaftar' });
+      }
+      throw error;
+    }
+    const [rows] = await pool.query('SELECT `UserID`, `Addtime`, `UpdateTime` FROM `Users` WHERE `UserID` = ?', [userId]);
+    return res.status(201).json({ ok: true, user: rows[0] });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.put('/api/users/:userId', async (req, res, next) => {
+  try {
+    const oldId = validateUserId(req.params.userId);
+    const body = req.body || {};
+    const userId = pick(body, 'UserID', 'userId', 'Username', 'username') !== undefined
+      ? validateUserId(pick(body, 'UserID', 'userId', 'Username', 'username'))
+      : oldId;
+    const password = validatePassword(pick(body, 'Password', 'password'));
+    try {
+      const [result] = await pool.query(
+        'UPDATE `Users` SET `UserID` = ?, `Password` = ?, `UpdateTime` = CURRENT_TIMESTAMP WHERE `UserID` = ?',
+        [userId, password, oldId],
+      );
+      if (result.affectedRows === 0) {
+        return res.status(404).json({ ok: false, error: 'User tidak ditemukan' });
+      }
+    } catch (error) {
+      if (error.code === 'ER_DUP_ENTRY') {
+        return res.status(409).json({ ok: false, error: 'UserID sudah terdaftar' });
+      }
+      throw error;
+    }
+    const [rows] = await pool.query('SELECT `UserID`, `Addtime`, `UpdateTime` FROM `Users` WHERE `UserID` = ?', [userId]);
+    return res.json({ ok: true, user: rows[0] });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.delete('/api/users/:userId', async (req, res, next) => {
+  try {
+    const userId = validateUserId(req.params.userId);
+    const [result] = await pool.query('DELETE FROM `Users` WHERE `UserID` = ?', [userId]);
+    if (result.affectedRows === 0) {
+      return res.status(404).json({ ok: false, error: 'User tidak ditemukan' });
+    }
+    return res.json({ ok: true, deleted: true });
   } catch (error) {
     return next(error);
   }

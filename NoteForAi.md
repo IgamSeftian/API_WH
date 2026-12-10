@@ -28,8 +28,10 @@ API_WH/
 │  ├─ styles.css      # tema biru/putih
 │  ├─ app.js          # fetch API, render grid + child grid foto
 │  ├─ container.html  # halaman Master Container (/api/container)
-│  ├─ container.css   # style halaman container
-│  └─ container.js    # CRUD container, detail KG/Qty + gambar
+│  ├─ container.css   # style halaman container (dipakai juga halaman user)
+│  ├─ container.js    # CRUD container, detail KG/Qty + gambar
+│  ├─ user.html       # halaman Master User (/api/user)
+│  └─ user.js         # CRUD user + setting password
 ├─ installer/
 │  ├─ install.bat      # dijalankan di mesin target (dari dalam exe)
 │  ├─ uninstall.bat    # disalin ke folder instalasi
@@ -37,6 +39,8 @@ API_WH/
 │  └─ build-exe.bat    # wrapper klik-dua-kali untuk builder
 ├─ dist/
 │  └─ API_WH_Setup.exe # hasil build, tidak di-commit
+├─ BuatExe.ps1     # wrapper build installer (meneruskan ke installer/build-exe.ps1)
+├─ APK_SYNC_NOTES.md # kontrak sinkronisasi APK, disajikan di GET /api/apk-sync-notes
 ├─ start.ps1       # jalankan API di background (prompt kembali) + logs/api.log
 ├─ stat.ps1        # cek proses, port, dan health API (exit 0 = sehat)
 ├─ stop.ps1        # hentikan proses node API
@@ -64,13 +68,17 @@ itu bila server database berubah. Nilai `DB_*` lama di `.env` sudah tidak dipaka
 | `API_TOKEN` | (kosong) | Jika diisi, semua `/api/*` (kecuali health) wajib token |
 | `PHOTO_MAX_BYTES` | 8388608 | Batas 1 foto setelah base64 di-decode |
 | `BODY_LIMIT` | 40mb | Batas payload JSON |
+| `DEFAULT_LOGIN_USER` | `igam` | Akun login default, diisi hanya saat tabel `Users` kosong |
+| `DEFAULT_LOGIN_PASSWORD` | `123` | Password akun login default |
+| `TRACE_LOG` | `1` | `0`/`false`/`off` mematikan pencatatan `TraceLog` |
+| `TRACE_MAX_CHARS` | 20000 | Batas panjang `TraceLog.Deskripsi` (sisanya dipotong) |
 
 Konfigurasi aktif saat ini: MySQL remote `192.168.0.23:3306`, user `root`,
 database `opration` (lihat `src/ConDB.js`).
 
 ## Skema Database
-Tabel `Arrival_Check_*` dan `Containers` dibuat otomatis saat start. Tabel
-`Pallet_Listing` dan `Container_Active` **tidak** lagi dibuat otomatis oleh API.
+Tabel `Arrival_Check_*`, `Containers`, `TraceLog`, dan `Users` dibuat otomatis saat
+start. Tabel `Pallet_Listing` dan `Container_Active` **tidak** lagi dibuat otomatis oleh API.
 `Arrival_Check_Tmp` — PK (`PalletNo`, `SackNo`)
 - `PalletNo` VARCHAR(11), `SackNo` TINYINT UNSIGNED
 - `UserID` VARCHAR(100), `Addtime` DATETIME, `UpdateTime` DATETIME
@@ -94,6 +102,20 @@ Tabel `Arrival_Check_*` dan `Containers` dibuat otomatis saat start. Tabel
 `Container_Active` — tabel lama satu baris (`Id` = 1); tidak dipakai lagi setelah migrasi
 (dan tidak dibuat otomatis).
 
+`TraceLog` — jejak aktivitas API (dibuat otomatis)
+- `Id` BIGINT UNSIGNED AUTO_INCREMENT (PK), `Addtime` DATETIME (index)
+- `Tipe` VARCHAR(16): `GET`, `PUSH` (POST), `UPDATE` (PUT/PATCH), `DELETE`
+- `Deskripsi` LONGTEXT: method + URL + status + durasi, lalu body mentahan
+  yang dikirim APK (JSON disanitasi: field `Password` dijadikan `***`),
+  dipotong sesuai `TRACE_MAX_CHARS`.
+- Dicatat oleh middleware untuk semua `/api/*` kecuali `/api/health`;
+  kegagalan menulis log tidak menggagalkan request.
+
+`Users` — PK (`UserID`) untuk validasi `GET /api/login`
+- `Password` VARCHAR(100) (disimpan apa adanya), `Addtime`, `UpdateTime`
+- Dibuat otomatis; bila tabel kosong diisi satu akun default dari
+  `DEFAULT_LOGIN_USER`/`DEFAULT_LOGIN_PASSWORD`. Akun lain ditambah lewat SQL.
+
 `Pallet_Listing` — PK (`PalletNo`)
 - Daftar container yang dikirim APK lewat `POST /api/listing-pallets`; `UserID`, `UpdateTime`.
 - Ikut digabungkan pada `GET /api/listing-pallets` (tetap disaring `IsArrivalCheck = 0`).
@@ -109,6 +131,7 @@ Jika `API_TOKEN` diisi: header `Authorization: Bearer <token>` atau `x-api-token
 | Method | Path | Keterangan |
 | --- | --- | --- |
 | GET | `/api/health` | Cek server + koneksi DB (tanpa token) |
+| GET | `/api/login` | Validasi akun operator (tanpa token); body JSON `{ UserID, Password }` |
 | POST | `/api/arrival-checks` | Upsert satu/banyak record (`{ UserID, records: [...] }`) |
 | POST | `/api/arrival-checks/photos` | Upsert foto (`{ UserID, photos: [{ PalletNo, SackNo, Type, Mime, Base64 }] }`) |
 | GET | `/api/arrival-checks?palletNo=&sackNo=&limit=&offset=&updatedSince=` | Daftar record (limit 1..5000, default 500; `updatedSince` filter `UpdateTime >=`) |
@@ -122,11 +145,35 @@ Jika `API_TOKEN` diisi: header `Authorization: Bearer <token>` atau `x-api-token
 | POST | `/api/container` | Tandai satu container aktif (tidak menonaktifkan yang lain) |
 | DELETE | `/api/container` | Nonaktifkan semua container aktif |
 | GET | `/api/containers` | Daftar container (`IsActive`, `IsArrivalCheck`, `BeratAwal` = total `grossKg`) + `active` pertama |
+| POST | `/api/containers` | Tambah container (`{ ContainerNo, UserID }`); 409 bila sudah ada |
+| PUT | `/api/containers/:containerNo` | Ubah `ContainerNo`/`UserID` container (404 bila tidak ada, 409 bila bentrok) |
 | POST | `/api/containers/:containerNo/activate` | Aktifkan container |
 | POST | `/api/containers/:containerNo/deactivate` | Nonaktifkan container |
 | DELETE | `/api/containers/:containerNo` | Hapus container + foto (`Arrival_Check_Photos`) & optional defect miliknya |
+| GET | `/api/apk-sync-notes` | Dokumen `APK_SYNC_NOTES.md` (Markdown) untuk APK; mengikuti auth token |
+| GET | `/api/users` | Daftar user (tanpa password) |
+| POST | `/api/users` | Tambah user (`{ UserID, Password }`); 409 bila sudah ada |
+| PUT | `/api/users/:userId` | Ubah `UserID`/`Password` user (404 bila tidak ada, 409 bila bentrok) |
+| DELETE | `/api/users/:userId` | Hapus user |
 | GET | `/` | Halaman data (static dari `public/`) |
 | GET | `/api/container` (browser) | Halaman kelola container bila `Accept: text/html` |
+| GET | `/api/user` (browser) | Halaman kelola user bila `Accept: text/html` (JSON dialihkan ke `/api/users`) |
+
+### Login operator (`GET /api/login`)
+
+APK memvalidasi login ke server sebelum masuk Main Menu. Endpoint ini publik
+(tidak memerlukan `API_TOKEN`) dan memakai body JSON pada request GET:
+
+```json
+{ "UserID": "igam", "Password": "123" }
+```
+
+Response selalu HTTP 200 untuk kredensial yang diproses (kecuali body kosong ->
+400): sukses `{ "status": "Sukses", "Msg": "Login berhasil" }`, gagal
+`{ "status": "Gagal", "Msg": "Password Salah" }` atau
+`{ "status": "Gagal", "Msg": "User tidak ditemukan" }`. APK membandingkan
+`status` secara case-insensitive. Akun dicek ke tabel `Users`.
+Sesi 4 jam disimpan di sisi APK; tidak ada endpoint tambahan.
 
 ### Penanda IsArrivalCheck
 
@@ -222,6 +269,9 @@ berikut:
 - **Kelola container:** halaman `http://<alamat-server>:8080/api/container`
   (browser) untuk tambah/edit/hapus serta mengaktifkan/menonaktifkan banyak
   container sekaligus.
+- **Kelola user:** halaman `http://<alamat-server>:8080/api/user` (browser) untuk
+  menambah user dan mengatur password. Daftar user tidak menampilkan password;
+  edit mengirim password baru lewat `PUT /api/users/:userId`.
 - **Arrival Check:** UI belum menyediakan form create, edit, atau delete record.
   Data Arrival Check hanya ditampilkan; pembuatan/pembaruan dilakukan lewat
   `POST /api/arrival-checks` dari APK atau klien API. Tidak ada endpoint DELETE.
