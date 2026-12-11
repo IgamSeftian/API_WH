@@ -6,14 +6,38 @@
   <title>Master Container · ScanWH</title>
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/container.css">
+  <link rel="stylesheet" href="/menu.css">
 </head>
 <body>
   <header class="topbar">
-    <div>
-      <h1>Master Container</h1>
-      <p class="subtitle">Tambah, ubah, hapus, dan pilih container aktif untuk ScanWH</p>
+    <div class="topbar-title">
+      <div class="menu-anchor">
+        <button id="menuToggle" class="menu-toggle" type="button" aria-controls="mainMenu" aria-expanded="false">
+          <span class="menu-icon" aria-hidden="true"><span></span><span></span><span></span></span>
+          Menu
+          <span class="menu-caret" aria-hidden="true">▼</span>
+        </button>
+        <nav id="mainMenu" class="main-menu" hidden aria-label="Menu utama">
+          <a href="/Main">Main Gudang</a>
+          <a href="/MasterContainers" class="active">Master Containers</a>
+          <a href="/ContainerApk">Container APK</a>
+          <a href="/MasterUsers">Master Users</a>
+          <a href="/DataArrival">Data Arrival Check</a>
+          <hr class="menu-sep">
+          <form method="post" action="/logout">
+            <button type="submit">Logout</button>
+          </form>
+        </nav>
+      </div>
+      <div>
+        <h1>Master Container</h1>
+        <p class="subtitle">Tambah, ubah, hapus, dan pilih container aktif untuk ScanWH</p>
+      </div>
     </div>
-    <a class="btn back-link" href="/">Kembali ke Data</a>
+    <div class="topbar-actions">
+      <span id="sessionInfo" class="session-info"></span>
+      <a class="btn back-link" href="/DataArrival">Kembali ke Data</a>
+    </div>
   </header>
   <main>
     <section class="card">
@@ -84,6 +108,7 @@
       </form>
     </div>
   </div>
+  <script src="/menu.js"></script>
   <script src="/container.js"></script>
 </body>
 </html>

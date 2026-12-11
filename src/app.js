@@ -1,4 +1,5 @@
 const path = require('node:path');
+const crypto = require('node:crypto');
 const express = require('express');
 const cors = require('cors');
 const config = require('./config');
@@ -13,6 +14,75 @@ app.use(express.json({
   limit: config.bodyLimit,
   verify: (req, res, buf) => { req.rawBody = buf; },
 }));
+// Form login halaman web (application/x-www-form-urlencoded).
+app.use(express.urlencoded({ extended: false }));
+
+// --- Sesi login halaman web (cookie) ---
+// Token sesi disimpan di memori; restart server membuat semua sesi harus login ulang.
+const SESSION_COOKIE = 'scanwh_session';
+const SESSION_TTL_MS = 4 * 60 * 60 * 1000;
+const sessions = new Map();
+
+// Hak akses level user: 1 = Full Akses, 2 = Full Akses tanpa menu User,
+// 5 = hanya lihat (view) tanpa menu User.
+const LEVEL_LABELS = { 1: 'Full Akses', 2: 'Full Akses (tanpa Menu User)', 5: 'Hanya View (tanpa Menu User)' };
+const LEVEL_VALUES = Object.keys(LEVEL_LABELS).map(Number);
+
+function parseCookies(header) {
+  const result = {};
+  for (const part of String(header || '').split(';')) {
+    const index = part.indexOf('=');
+    if (index < 0) continue;
+    result[part.slice(0, index).trim()] = decodeURIComponent(part.slice(index + 1).trim());
+  }
+  return result;
+}
+
+function getSession(req) {
+  const token = parseCookies(req.get('cookie'))[SESSION_COOKIE];
+  if (!token) return null;
+  const session = sessions.get(token);
+  if (!session) return null;
+  if (session.expiresAt <= Date.now()) {
+    sessions.delete(token);
+    return null;
+  }
+  return session;
+}
+
+function setSession(res, userId, level = 1) {
+  const token = crypto.randomBytes(32).toString('hex');
+  sessions.set(token, { userId, level: Number(level), expiresAt: Date.now() + SESSION_TTL_MS });
+  res.setHeader('Set-Cookie',
+    `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`);
+  return token;
+}
+
+function clearSession(req, res) {
+  const token = parseCookies(req.get('cookie'))[SESSION_COOKIE];
+  if (token) sessions.delete(token);
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+}
+
+// Halaman web wajib login; bila belum, alihkan ke /login?next=<url>.
+function requirePageLogin(req, res, next) {
+  if (getSession(req)) return next();
+  return res.redirect(302, `/login?next=${encodeURIComponent(req.originalUrl)}`);
+}
+
+// Halaman khusus level tertentu (mis. Master Users hanya level 1).
+function requirePageLevel(allowed) {
+  return (req, res, next) => {
+    const session = getSession(req);
+    if (!session) return res.redirect(302, `/login?next=${encodeURIComponent(req.originalUrl)}`);
+    if (!allowed.includes(Number(session.level))) return res.redirect(302, '/Main');
+    return next();
+  };
+}
+
+function levelLabel(level) {
+  return LEVEL_LABELS[Number(level)] || `Level ${level}`;
+}
 
 const TRACE_TYPES = { GET: 'GET', POST: 'PUSH', PUT: 'UPDATE', PATCH: 'UPDATE', DELETE: 'DELETE' };
 
@@ -42,16 +112,34 @@ function sanitizeTraceBody(text) {
 }
 
 // Catat setiap push/get/update (dan delete) dari APK ke tabel TraceLog,
-// termasuk body mentahan yang dikirim. Health dilewati agar log tidak penuh.
+// termasuk body mentahan yang dikirim dan data yang dikembalikan (response).
+// Health dilewati agar log tidak penuh.
 app.use('/api', (req, res, next) => {
   if (!config.traceEnabled || req.path === '/health') return next();
   const started = Date.now();
+  let responseBody = null;
+  const capture = (chunk) => {
+    if (responseBody === null && typeof chunk === 'string') responseBody = chunk;
+  };
+  const originalJson = res.json.bind(res);
+  res.json = (body) => {
+    capture(JSON.stringify(body));
+    return originalJson(body);
+  };
+  const originalSend = res.send.bind(res);
+  res.send = (body) => {
+    capture(body);
+    return originalSend(body);
+  };
   res.on('finish', () => {
     const parts = [
       `${req.method} ${req.originalUrl} -> ${res.statusCode} (${Date.now() - started} ms)`,
     ];
     if (req.rawBody && req.rawBody.length) {
       parts.push(`Body: ${sanitizeTraceBody(req.rawBody.toString('utf8'))}`);
+    }
+    if (responseBody) {
+      parts.push(`Response: ${sanitizeTraceBody(responseBody)}`);
     }
     const deskripsi = truncateTrace(parts.join('\n'), config.traceMaxChars);
     pool.query('INSERT INTO `TraceLog` (`Tipe`, `Deskripsi`) VALUES (?, ?)', [
@@ -65,17 +153,65 @@ app.use('/api', (req, res, next) => {
 // klien API tetap mendapat JSON dari handler /api/container di bawah.
 app.get('/api/container', (req, res, next) => {
   if (!(req.get('accept') || '').includes('text/html')) return next();
+  if (!getSession(req)) return res.redirect(302, `/login?next=${encodeURIComponent(req.originalUrl)}`);
   return res.sendFile(path.join(__dirname, '..', 'public', 'container.html'));
 });
 // URL lama dialihkan ke lokasi baru.
 app.get('/Countainer', (req, res) => {
   res.redirect(302, '/api/container');
 });
+// Halaman Master Container di URL pendek.
+app.get('/MasterContainers', requirePageLogin, (req, res) => {
+  res.sendFile(path.join(__dirname, '..', 'public', 'container.html'));
+});
+app.get('/MasterContainer', (req, res) => {
+  res.redirect(302, '/MasterContainers');
+});
+// Halaman Master User di URL pendek (hanya level 1 / Full Akses).
+app.get('/MasterUsers', requirePageLevel([1]), (req, res) => {
+  res.sendFile(path.join(__dirname, '..', 'public', 'user.html'));
+});
+app.get('/User', (req, res) => {
+  res.redirect(302, '/MasterUsers');
+});
+// Halaman daftar container dari APK (menunggu approval).
+app.get('/ContainerApk', requirePageLogin, (req, res) => {
+  res.sendFile(path.join(__dirname, '..', 'public', 'container-apk.html'));
+});
+// Halaman utama gudang: ringkasan stok & pengolahan gudang.
+app.get('/Main', requirePageLogin, (req, res) => {
+  res.sendFile(path.join(__dirname, '..', 'public', 'main.html'));
+});
+// Halaman Data Arrival Check (grid per karung + export/copy untuk Excel).
+app.get('/DataArrival', requirePageLogin, (req, res) => {
+  res.sendFile(path.join(__dirname, '..', 'public', 'data-arrival.html'));
+});
+// Alias lama / halaman data direktori: arahkan ke /DataArrival.
+app.get('/', requirePageLogin, (req, res) => {
+  res.redirect(302, '/DataArrival');
+});
+app.get(['/home', '/dashboard'], (req, res) => {
+  res.redirect(302, '/Main');
+});
 // Halaman kelola user: browser (Accept text/html) mendapat halaman,
 // klien API tetap mendapat JSON dari handler /api/user di bawah.
 app.get('/api/user', (req, res, next) => {
   if (!(req.get('accept') || '').includes('text/html')) return next();
+  const session = getSession(req);
+  if (!session) return res.redirect(302, `/login?next=${encodeURIComponent(req.originalUrl)}`);
+  if (Number(session.level) !== 1) return res.redirect(302, '/Main');
   return res.sendFile(path.join(__dirname, '..', 'public', 'user.html'));
+});
+// Halaman HTML yang tidak boleh diakses langsung lewat express.static
+// (harus lewat URL ber-login / level di atas).
+const PROTECTED_PAGES = ['main.html', 'container.html', 'user.html', 'container-apk.html', 'data-arrival.html'];
+app.use((req, res, next) => {
+  const name = path.basename(req.path);
+  if (!PROTECTED_PAGES.includes(name)) return next();
+  const session = getSession(req);
+  if (!session) return res.redirect(302, `/login?next=${encodeURIComponent(req.originalUrl)}`);
+  if (name === 'user.html' && Number(session.level) !== 1) return res.redirect(302, '/Main');
+  return next();
 });
 // Halaman data (grid Arrival Check + foto).
 app.use(express.static(path.join(__dirname, '..', 'public')));
@@ -410,7 +546,7 @@ app.get('/api/login', async (req, res, next) => {
       return res.status(400).json({ status: 'Gagal', Msg: 'UserID dan Password wajib diisi' });
     }
     const [rows] = await pool.query(
-      'SELECT `Password` FROM `Users` WHERE `UserID` = ? LIMIT 1',
+      'SELECT `UserID`, `Password`, `Level` FROM `Users` WHERE LOWER(`UserID`) = LOWER(?) LIMIT 1',
       [userId],
     );
     if (rows.length === 0) {
@@ -419,13 +555,94 @@ app.get('/api/login', async (req, res, next) => {
     if (String(rows[0].Password) !== password) {
       return res.json({ status: 'Gagal', Msg: 'Password Salah' });
     }
-    return res.json({ status: 'Sukses', Msg: 'Login berhasil' });
+    const level = Number(rows[0].Level) || 1;
+    return res.json({ status: 'Sukses', Msg: 'Login berhasil', Level: level, LevelName: levelLabel(level) });
   } catch (error) {
     return next(error);
   }
 });
 
 app.use('/api', auth);
+
+// --- Login halaman web (session cookie) ---
+// Hanya menerima tujuan internal agar tidak jadi open redirect.
+function safeNextUrl(value) {
+  const next = String(value || '').trim();
+  if (!next.startsWith('/') || next.startsWith('//') || next.startsWith('/login')) return '/Main';
+  return next;
+}
+
+async function checkUserPassword(userId, password) {
+  const normalized = String(userId ?? '').trim();
+  if (!normalized) return { ok: false, msg: 'UserID dan Password wajib diisi' };
+  const [rows] = await pool.query(
+    'SELECT `UserID`, `Password`, `Level` FROM `Users` WHERE LOWER(`UserID`) = LOWER(?) LIMIT 1',
+    [normalized],
+  );
+  if (rows.length === 0) return { ok: false, msg: 'User tidak ditemukan' };
+  if (String(rows[0].Password) !== String(password ?? '')) return { ok: false, msg: 'Password Salah' };
+  return { ok: true, userId: rows[0].UserID, level: Number(rows[0].Level) || 1 };
+}
+
+app.get('/login', (req, res) => {
+  const session = getSession(req);
+  const next = safeNextUrl(req.query.next);
+  if (session) return res.redirect(302, next);
+  return res.sendFile(path.join(__dirname, '..', 'public', 'login.html'));
+});
+
+app.post('/login', async (req, res, next) => {
+  try {
+    const body = req.body || {};
+    const userId = String(pick(body, 'UserID', 'userId', 'Username', 'username') ?? '').trim();
+    const password = String(pick(body, 'Password', 'password') ?? '');
+    const next = safeNextUrl(body.next);
+    const result = await checkUserPassword(userId, password);
+    if (!result.ok) {
+      return res.redirect(302, `/login?error=${encodeURIComponent(result.msg)}&next=${encodeURIComponent(next)}`);
+    }
+    setSession(res, result.userId, result.level);
+    // Setelah login sukses selalu masuk ke menu utama gudang.
+    return res.redirect(302, '/Main');
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.post('/logout', (req, res) => {
+  clearSession(req, res);
+  res.redirect(302, '/login');
+});
+
+// Info sesi untuk halaman UI (menu bar).
+app.get('/api/session', (req, res) => {
+  const session = getSession(req);
+  const level = session ? Number(session.level) || 1 : null;
+  res.json({
+    ok: true,
+    loggedIn: Boolean(session),
+    userId: session ? session.userId : null,
+    level,
+    levelLabel: level ? levelLabel(level) : null,
+  });
+});
+
+// Batasi hak akses berbasis sesi web. Request tanpa cookie sesi (mis. APK)
+// tidak terpengaruh aturan ini.
+app.use('/api', (req, res, next) => {
+  const session = getSession(req);
+  if (!session) return next();
+  const level = Number(session.level) || 1;
+  const isUsersPath = req.path === '/users' || req.path.startsWith('/users/')
+    || req.path === '/user' || req.path.startsWith('/user/');
+  if (isUsersPath && level !== 1) {
+    return res.status(403).json({ ok: false, error: 'Level Anda tidak punya akses ke menu User' });
+  }
+  if (level === 5 && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+    return res.status(403).json({ ok: false, error: 'Level Anda hanya bisa melihat data (view)' });
+  }
+  return next();
+});
 
 // Panduan sinkronisasi yang bisa dibaca klien APK atau alat bantu pengembangan.
 app.get('/api/apk-sync-notes', (req, res, next) => {
@@ -734,6 +951,7 @@ app.post('/api/containers/:containerNo/deactivate', async (req, res, next) => {
 function validateUserId(value) {
   const userId = String(value ?? '').trim();
   if (!userId) throw new ValidationError('UserID wajib diisi');
+  if (/\s/.test(userId)) throw new ValidationError('UserID tidak boleh mengandung spasi');
   if (userId.length > 100) throw new ValidationError('UserID maksimal 100 karakter');
   return userId;
 }
@@ -745,12 +963,27 @@ function validatePassword(value) {
   return password;
 }
 
+// Level hak akses: 1 = Full Akses, 2 = Full Akses tanpa menu User, 5 = hanya view.
+function validateLevel(value, fallback = 1) {
+  if (value === undefined || value === null || value === '') return fallback;
+  const level = Number(value);
+  if (!LEVEL_VALUES.includes(level)) {
+    throw new ValidationError(`Level tidak valid. Pilihan: ${LEVEL_VALUES.join(', ')}`);
+  }
+  return level;
+}
+
 app.get('/api/users', async (req, res, next) => {
   try {
     const [users] = await pool.query(
-      'SELECT `UserID`, `Addtime`, `UpdateTime` FROM `Users` ORDER BY `UserID`',
+      'SELECT `UserID`, `Level`, `Addtime`, `UpdateTime` FROM `Users` ORDER BY `UserID`',
     );
-    res.json({ ok: true, count: users.length, users });
+    res.json({
+      ok: true,
+      count: users.length,
+      users,
+      levels: LEVEL_VALUES.map((value) => ({ level: value, label: LEVEL_LABELS[value] })),
+    });
   } catch (error) {
     next(error);
   }
@@ -766,15 +999,16 @@ app.post('/api/users', async (req, res, next) => {
     const body = req.body || {};
     const userId = validateUserId(pick(body, 'UserID', 'userId', 'Username', 'username'));
     const password = validatePassword(pick(body, 'Password', 'password'));
+    const level = validateLevel(pick(body, 'Level', 'level'));
     try {
-      await pool.query('INSERT INTO `Users` (`UserID`, `Password`) VALUES (?, ?)', [userId, password]);
+      await pool.query('INSERT INTO `Users` (`UserID`, `Password`, `Level`) VALUES (?, ?, ?)', [userId, password, level]);
     } catch (error) {
       if (error.code === 'ER_DUP_ENTRY') {
         return res.status(409).json({ ok: false, error: 'UserID sudah terdaftar' });
       }
       throw error;
     }
-    const [rows] = await pool.query('SELECT `UserID`, `Addtime`, `UpdateTime` FROM `Users` WHERE `UserID` = ?', [userId]);
+    const [rows] = await pool.query('SELECT `UserID`, `Level`, `Addtime`, `UpdateTime` FROM `Users` WHERE `UserID` = ?', [userId]);
     return res.status(201).json({ ok: true, user: rows[0] });
   } catch (error) {
     return next(error);
@@ -789,10 +1023,15 @@ app.put('/api/users/:userId', async (req, res, next) => {
       ? validateUserId(pick(body, 'UserID', 'userId', 'Username', 'username'))
       : oldId;
     const password = validatePassword(pick(body, 'Password', 'password'));
+    const [current] = await pool.query('SELECT `Level` FROM `Users` WHERE `UserID` = ?', [oldId]);
+    if (current.length === 0) {
+      return res.status(404).json({ ok: false, error: 'User tidak ditemukan' });
+    }
+    const level = validateLevel(pick(body, 'Level', 'level'), Number(current[0].Level) || 1);
     try {
       const [result] = await pool.query(
-        'UPDATE `Users` SET `UserID` = ?, `Password` = ?, `UpdateTime` = CURRENT_TIMESTAMP WHERE `UserID` = ?',
-        [userId, password, oldId],
+        'UPDATE `Users` SET `UserID` = ?, `Password` = ?, `Level` = ?, `UpdateTime` = CURRENT_TIMESTAMP WHERE `UserID` = ?',
+        [userId, password, level, oldId],
       );
       if (result.affectedRows === 0) {
         return res.status(404).json({ ok: false, error: 'User tidak ditemukan' });
@@ -803,7 +1042,7 @@ app.put('/api/users/:userId', async (req, res, next) => {
       }
       throw error;
     }
-    const [rows] = await pool.query('SELECT `UserID`, `Addtime`, `UpdateTime` FROM `Users` WHERE `UserID` = ?', [userId]);
+    const [rows] = await pool.query('SELECT `UserID`, `Level`, `Addtime`, `UpdateTime` FROM `Users` WHERE `UserID` = ?', [userId]);
     return res.json({ ok: true, user: rows[0] });
   } catch (error) {
     return next(error);
@@ -834,8 +1073,8 @@ app.get('/api/pallets', async (req, res, next) => {
   }
 });
 
-// Daftar container untuk APK: master list + daftar yang dikirim APK (Pallet_Listing),
-// hanya yang IsArrivalCheck = false.
+// Daftar container untuk APK: master list + daftar yang dikirim APK (Continers_apk),
+// hanya yang IsArrivalCheck = false dan container aktif (Containers.IsActive = 1).
 app.get('/api/listing-pallets', async (req, res, next) => {
   try {
     const table = sqlIdentifier(config.palletListTable, 'PALLET_LIST_TABLE');
@@ -845,22 +1084,29 @@ app.get('/api/listing-pallets', async (req, res, next) => {
       + `WHERE ${column} IS NOT NULL AND ${column} <> '' AND \`IsArrivalCheck\` = 0`,
     );
     const [pushedRows] = await pool.query(
-      'SELECT p.`PalletNo` AS pallet FROM `Pallet_Listing` p '
+      'SELECT p.`PalletNo` AS pallet FROM `Continers_apk` p '
       + 'LEFT JOIN `Containers` c ON c.`ContainerNo` = p.`PalletNo` '
       + 'WHERE c.`ContainerNo` IS NULL OR c.`IsArrivalCheck` = 0',
+    );
+    // Hanya container yang IsActive = 1 yang dikirim ke APK.
+    const [activeRows] = await pool.query(
+      'SELECT `ContainerNo` FROM `Containers` WHERE `IsActive` = 1',
+    );
+    const activeSet = new Set(
+      activeRows.map((row) => String(row.ContainerNo ?? '').trim().toUpperCase()).filter(Boolean),
     );
     const pallets = [...new Set(
       [...masterRows, ...pushedRows]
         .map((row) => String(row.pallet ?? '').trim().toUpperCase())
         .filter(Boolean),
-    )].sort();
+    )].filter((pallet) => activeSet.has(pallet)).sort();
     res.json({ ok: true, count: pallets.length, pallets });
   } catch (error) {
     next(error);
   }
 });
 
-// Daftar container dari APK (upsert ke Pallet_Listing).
+// Daftar container dari APK (upsert ke Continers_apk, menunggu approval).
 app.post('/api/listing-pallets', async (req, res, next) => {
   try {
     const body = req.body || {};
@@ -875,7 +1121,7 @@ app.post('/api/listing-pallets', async (req, res, next) => {
     const placeholders = pallets.map(() => '(?, ?)').join(', ');
     const values = pallets.flatMap((palletNo) => [palletNo, userId]);
     const [result] = await pool.query(
-      'INSERT INTO `Pallet_Listing` (`PalletNo`, `UserID`) VALUES '
+      'INSERT INTO `Continers_apk` (`PalletNo`, `UserID`) VALUES '
       + `${placeholders} ON DUPLICATE KEY UPDATE `
       + '`UserID`=VALUES(`UserID`), `UpdateTime`=CURRENT_TIMESTAMP',
       values,
@@ -883,6 +1129,100 @@ app.post('/api/listing-pallets', async (req, res, next) => {
     res.json({ ok: true, count: pallets.length, affectedRows: result.affectedRows });
   } catch (error) {
     next(error);
+  }
+});
+
+// Daftar container dari APK untuk halaman /ContainerApk, lengkap status approval
+// dan status sudah masuk ke tabel Containers atau belum.
+app.get('/api/container-apk', async (req, res, next) => {
+  try {
+    const [rows] = await pool.query(
+      'SELECT p.`PalletNo`, p.`UserID`, p.`IsApproved`, p.`ApprovedBy`, p.`ApprovedAt`, '
+      + 'p.`Addtime`, p.`UpdateTime`, '
+      + 'IF(c.`ContainerNo` IS NULL, 0, 1) AS `InContainers`, c.`IsActive`, c.`IsArrivalCheck` '
+      + 'FROM `Continers_apk` p LEFT JOIN `Containers` c ON c.`ContainerNo` = p.`PalletNo` '
+      + 'ORDER BY p.`IsApproved` ASC, p.`UpdateTime` DESC, p.`PalletNo`',
+    );
+    res.json({ ok: true, count: rows.length, containers: rows });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Approve satu/banyak container APK: masukkan ke tabel Containers lalu tandai disetujui.
+app.post('/api/container-apk/approve', async (req, res, next) => {
+  let connection;
+  try {
+    const body = req.body || {};
+    const list = Array.isArray(body) ? body : body.pallets;
+    if (!Array.isArray(list) || list.length === 0) {
+      throw new ValidationError('pallets tidak boleh kosong');
+    }
+    const approver = String(pick(body, 'UserID', 'userId') ?? '').trim();
+    if (!approver) throw new ValidationError('UserID wajib diisi');
+    const pallets = [...new Set(list.map(validatePalletNo))];
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+    let inserted = 0;
+    for (const palletNo of pallets) {
+      const [source] = await connection.query(
+        'SELECT `PalletNo`, `UserID` FROM `Continers_apk` WHERE `PalletNo` = ?',
+        [palletNo],
+      );
+      if (source.length === 0) {
+        await connection.rollback();
+        return res.status(404).json({ ok: false, error: `Container APK tidak ditemukan: ${palletNo}` });
+      }
+      const [result] = await connection.query(
+        'INSERT INTO `Containers` (`ContainerNo`, `UserID`) VALUES (?, ?) '
+        + 'ON DUPLICATE KEY UPDATE `UpdateTime` = CURRENT_TIMESTAMP',
+        [palletNo, source[0].UserID],
+      );
+      if (result.affectedRows === 1) inserted += 1;
+      await connection.query(
+        'UPDATE `Continers_apk` SET `IsApproved` = 1, `ApprovedBy` = ?, `ApprovedAt` = CURRENT_TIMESTAMP '
+        + 'WHERE `PalletNo` = ?',
+        [approver, palletNo],
+      );
+    }
+    await connection.commit();
+    return res.json({ ok: true, count: pallets.length, inserted });
+  } catch (error) {
+    if (connection) await connection.rollback().catch(() => {});
+    return next(error);
+  } finally {
+    if (connection) connection.release();
+  }
+});
+
+// Batalkan approval (container tetap ada di tabel Containers).
+app.post('/api/container-apk/:palletNo/unapprove', async (req, res, next) => {
+  try {
+    const palletNo = validatePalletNo(req.params.palletNo);
+    const [result] = await pool.query(
+      'UPDATE `Continers_apk` SET `IsApproved` = 0, `ApprovedBy` = NULL, `ApprovedAt` = NULL '
+      + 'WHERE `PalletNo` = ?',
+      [palletNo],
+    );
+    if (result.affectedRows === 0) {
+      return res.status(404).json({ ok: false, error: 'Container APK tidak ditemukan' });
+    }
+    return res.json({ ok: true, unapproved: true });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.delete('/api/container-apk/:palletNo', async (req, res, next) => {
+  try {
+    const palletNo = validatePalletNo(req.params.palletNo);
+    const [result] = await pool.query('DELETE FROM `Continers_apk` WHERE `PalletNo` = ?', [palletNo]);
+    if (result.affectedRows === 0) {
+      return res.status(404).json({ ok: false, error: 'Container APK tidak ditemukan' });
+    }
+    return res.json({ ok: true, deleted: true });
+  } catch (error) {
+    return next(error);
   }
 });
 

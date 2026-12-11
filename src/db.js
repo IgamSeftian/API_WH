@@ -59,6 +59,20 @@ CREATE TABLE IF NOT EXISTS \`Containers\` (
   PRIMARY KEY (\`ContainerNo\`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`;
 
+// Daftar container yang dikirim APK, menunggu approval sebelum masuk ke Containers.
+// IsApproved = 1 setelah disetujui (container sudah/akan ada di tabel Containers).
+const CREATE_CONTAINERS_APK_TABLE = `
+CREATE TABLE IF NOT EXISTS \`Continers_apk\` (
+  \`PalletNo\` VARCHAR(11) NOT NULL,
+  \`UserID\` VARCHAR(100) NOT NULL,
+  \`IsApproved\` TINYINT(1) NOT NULL DEFAULT 0,
+  \`ApprovedBy\` VARCHAR(100) NULL,
+  \`ApprovedAt\` DATETIME NULL,
+  \`Addtime\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  \`UpdateTime\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (\`PalletNo\`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`;
+
 // Jejak aktivitas API (push/get/update dari APK). Deskripsi memuat kode mentahan
 // yang dikirim APK, dipotong sesuai TRACE_MAX_CHARS.
 const CREATE_TRACE_LOG_TABLE = `
@@ -73,10 +87,13 @@ CREATE TABLE IF NOT EXISTS \`TraceLog\` (
 
 // Akun operator untuk GET /api/login. Password disimpan apa adanya (plain text)
 // sesuai kebutuhan internal; jangan pakai di jaringan terbuka.
+// Level hak akses: 1 = Full Akses, 2 = Full Akses tanpa menu User,
+// 5 = Hanya lihat (view) tanpa menu User.
 const CREATE_USERS_TABLE = `
 CREATE TABLE IF NOT EXISTS \`Users\` (
   \`UserID\` VARCHAR(100) NOT NULL,
   \`Password\` VARCHAR(100) NOT NULL,
+  \`Level\` TINYINT NOT NULL DEFAULT 1,
   \`Addtime\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   \`UpdateTime\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (\`UserID\`)
@@ -87,8 +104,18 @@ async function initSchema() {
   await pool.query(CREATE_PHOTOS_TABLE);
   await pool.query(CREATE_OPTIONAL_DEFECTS_TABLE);
   await pool.query(CREATE_CONTAINERS_TABLE);
+  await pool.query(CREATE_CONTAINERS_APK_TABLE);
   await pool.query(CREATE_TRACE_LOG_TABLE);
   await pool.query(CREATE_USERS_TABLE);
+  // Pindahkan isi tabel lama Pallet_Listing (bila ada) ke Continers_apk sekali.
+  const [legacyPalletListing] = await pool.query("SHOW TABLES LIKE 'Pallet_Listing'");
+  if (legacyPalletListing.length > 0) {
+    await pool.query(
+      'INSERT INTO `Continers_apk` (`PalletNo`, `UserID`) '
+      + 'SELECT `PalletNo`, `UserID` FROM `Pallet_Listing` '
+      + 'ON DUPLICATE KEY UPDATE `UserID` = VALUES(`UserID`)',
+    );
+  }
   // Seed satu akun default hanya bila tabel Users masih kosong, supaya APK bisa
   // login setelah instalasi. Akun lain ditambah langsung lewat SQL.
   const [userCount] = await pool.query('SELECT COUNT(*) AS `total` FROM `Users`');
@@ -133,6 +160,13 @@ async function initSchema() {
   );
   if (photoTypeColumns.length && String(photoTypeColumns[0].Type).toLowerCase() !== 'varchar(64)') {
     await pool.query('ALTER TABLE `Arrival_Check_Photos` MODIFY COLUMN `Type` VARCHAR(64) NOT NULL');
+  }
+  // Kolom Level (hak akses) untuk tabel Users lama.
+  const [levelColumns] = await pool.query('SHOW COLUMNS FROM `Users` LIKE ?', ['Level']);
+  if (levelColumns.length === 0) {
+    await pool.query(
+      'ALTER TABLE `Users` ADD COLUMN `Level` TINYINT NOT NULL DEFAULT 1 AFTER `Password`',
+    );
   }
 }
 

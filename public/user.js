@@ -3,6 +3,7 @@
 const form = document.getElementById('userForm');
 const userIdInput = document.getElementById('userId');
 const passwordInput = document.getElementById('password');
+const levelInput = document.getElementById('level');
 const formTitle = document.getElementById('formTitle');
 const saveButton = document.getElementById('saveButton');
 const cancelButton = document.getElementById('cancelButton');
@@ -15,6 +16,18 @@ const userModal = document.getElementById('userModal');
 const modalClose = document.getElementById('modalClose');
 let users = [];
 let editingId = null;
+const LEVEL_LABELS = {
+  1: 'Full Akses',
+  2: 'Full Akses (tanpa Menu User)',
+  5: 'Hanya View (tanpa Menu User)',
+};
+
+function levelBadge(level) {
+  const value = Number(level) || 1;
+  const label = LEVEL_LABELS[value] || `Level ${value}`;
+  const cls = value === 1 ? 'active-badge' : (value === 2 ? 'pending-badge' : 'pending-badge');
+  return `<span class="${cls}" title="${escapeHtml(label)}">${value} · ${escapeHtml(label)}</span>`;
+}
 
 function escapeHtml(value) {
   return String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;')
@@ -44,6 +57,7 @@ function render() {
     const id = escapeHtml(item.UserID);
     return `<tr>
       <td><strong>${id}</strong></td>
+      <td>${levelBadge(item.Level)}</td>
       <td>${escapeHtml(item.Addtime || '—')}</td>
       <td>${escapeHtml(item.UpdateTime || '—')}</td>
       <td><div class="row-actions">
@@ -71,10 +85,12 @@ function openUserModal(item = null) {
   form.reset();
   if (item) {
     userIdInput.value = item.UserID;
+    levelInput.value = String(Number(item.Level) || 1);
     formTitle.textContent = `Edit ${item.UserID}`;
     saveButton.textContent = 'Simpan Perubahan';
     cancelButton.hidden = false;
   } else {
+    levelInput.value = '1';
     formTitle.textContent = 'Tambah User';
     saveButton.textContent = 'Tambah';
     cancelButton.hidden = true;
@@ -96,17 +112,18 @@ form.addEventListener('submit', async (event) => {
   event.preventDefault();
   const userId = userIdInput.value.trim();
   const password = passwordInput.value;
+  const level = Number(levelInput.value) || 1;
   if (!userId || !password) return;
   saveButton.disabled = true;
   try {
     if (editingId) {
       await request(`/api/users/${encodeURIComponent(editingId)}`, {
-        method: 'PUT', body: JSON.stringify({ UserID: userId, Password: password }),
+        method: 'PUT', body: JSON.stringify({ UserID: userId, Password: password, Level: level }),
       });
       showMessage('User berhasil diperbarui.', 'success');
     } else {
       await request('/api/users', {
-        method: 'POST', body: JSON.stringify({ UserID: userId, Password: password }),
+        method: 'POST', body: JSON.stringify({ UserID: userId, Password: password, Level: level }),
       });
       showMessage('User berhasil ditambahkan.', 'success');
     }

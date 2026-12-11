@@ -50,6 +50,28 @@ if ($running.Count -gt 0) {
   exit 0
 }
 
+# Instance lain bisa sudah memakai port ini (mis. dijalankan lewat `npm start`
+# sehingga command line-nya relatif `node src/server.js`, bukan path absolut).
+$listening = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
+if ($listening.Count -gt 0) {
+  $ownerPid = $listening[0].OwningProcess
+  $healthy = $false
+  try {
+    $health = Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/health" -TimeoutSec 5
+    $healthy = $health.ok -eq $true
+  } catch {
+    $healthy = $false
+  }
+  if ($healthy) {
+    Write-Host "API sudah berjalan di port $port (PID $ownerPid). Tidak start ulang." -ForegroundColor Yellow
+    Write-Host 'Cek status: .\stat.ps1'
+    exit 0
+  }
+  Write-Host "[X] Port $port sudah dipakai proses lain (PID $ownerPid) dan health check gagal." -ForegroundColor Red
+  Write-Host 'Hentikan proses itu dulu (.\stop.ps1 atau taskkill) atau ganti PORT di .env.'
+  exit 1
+}
+
 $stamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
 Add-Content -LiteralPath $log -Value "[$stamp] Menjalankan ScanWH API ($nodeExe)..."
 
