@@ -28,8 +28,10 @@ API_WH/
 │  ├─ styles.css      # tema biru/putih
 │  ├─ app.js          # fetch API, render grid + child grid foto
 │  ├─ container.html  # halaman Master Container (/api/container)
-│  ├─ container.css   # style halaman container
-│  └─ container.js    # CRUD container, detail KG/Qty + gambar
+│  ├─ container.css   # style halaman container (dipakai juga halaman user)
+│  ├─ container.js    # CRUD container, detail KG/Qty + gambar
+│  ├─ user.html       # halaman Master User (/api/user)
+│  └─ user.js         # CRUD user + setting password
 ├─ installer/
 │  ├─ install.bat      # dijalankan di mesin target (dari dalam exe)
 │  ├─ uninstall.bat    # disalin ke folder instalasi
@@ -37,6 +39,8 @@ API_WH/
 │  └─ build-exe.bat    # wrapper klik-dua-kali untuk builder
 ├─ dist/
 │  └─ API_WH_Setup.exe # hasil build, tidak di-commit
+├─ BuatExe.ps1     # wrapper build installer (meneruskan ke installer/build-exe.ps1)
+├─ APK_SYNC_NOTES.md # kontrak sinkronisasi APK, disajikan di GET /api/apk-sync-notes
 ├─ start.ps1       # jalankan API di background (prompt kembali) + logs/api.log
 ├─ stat.ps1        # cek proses, port, dan health API (exit 0 = sehat)
 ├─ stop.ps1        # hentikan proses node API
@@ -71,15 +75,19 @@ Semua konfigurasi, termasuk koneksi database, dibaca dari `.env` di root project
 | `API_TOKEN` | (kosong) | Jika diisi, semua `/api/*` (kecuali health) wajib token |
 | `PHOTO_MAX_BYTES` | 8388608 | Batas 1 foto setelah base64 di-decode |
 | `BODY_LIMIT` | 40mb | Batas payload JSON |
+| `DEFAULT_LOGIN_USER` | `igam` | Akun login default, diisi hanya saat tabel `Users` kosong |
+| `DEFAULT_LOGIN_PASSWORD` | `123` | Password akun login default |
+| `TRACE_LOG` | `1` | `0`/`false`/`off` mematikan pencatatan `TraceLog` |
+| `TRACE_MAX_CHARS` | 20000 | Batas panjang `TraceLog.Deskripsi` (sisanya dipotong) |
 
 Konfigurasi aktif ada di `.env` masing-masing mesin (tidak di-commit). Deploy
 produksi Linux memakai `docker-compose.yml` (API + MySQL khusus) dan
 `deploy/nginx-apiwh.conf`; lihat README bagian "Deploy produksi".
 
 ## Skema Database
-Tabel `Arrival_Check_*`, `Containers`, dan `Pallet_Listing` dibuat otomatis saat
-start bila belum ada (tabel yang sudah ada tidak diubah). `Container_Active` tidak
-dibuat otomatis.
+Tabel `Arrival_Check_*`, `Containers`, `Continers_apk`, `TraceLog`, dan `Users` dibuat otomatis
+saat start bila belum ada (tabel yang sudah ada tidak diubah). Tabel `Container_Active` (lama)
+**tidak** dibuat otomatis oleh API.
 `Arrival_Check_Tmp` — PK (`PalletNo`, `SackNo`)
 - `PalletNo` VARCHAR(11), `SackNo` TINYINT UNSIGNED
 - `UserID` VARCHAR(100), `Addtime` DATETIME, `UpdateTime` DATETIME
@@ -103,10 +111,29 @@ dibuat otomatis.
 `Container_Active` — tabel lama satu baris (`Id` = 1); tidak dipakai lagi setelah migrasi
 (dan tidak dibuat otomatis).
 
-`Pallet_Listing` — PK (`PalletNo`)
+`TraceLog` — jejak aktivitas API (dibuat otomatis)
+- `Id` BIGINT UNSIGNED AUTO_INCREMENT (PK), `Addtime` DATETIME (index)
+- `Tipe` VARCHAR(16): `GET`, `PUSH` (POST), `UPDATE` (PUT/PATCH), `DELETE`
+- `Deskripsi` LONGTEXT: method + URL + status + durasi, lalu body mentahan
+  yang dikirim APK (JSON disanitasi: field `Password` dijadikan `***`),
+  dipotong sesuai `TRACE_MAX_CHARS`.
+- Dicatat oleh middleware untuk semua `/api/*` kecuali `/api/health`;
+  kegagalan menulis log tidak menggagalkan request.
+
+`Users` — PK (`UserID`) untuk validasi `GET /api/login`
+- `Password` VARCHAR(100) (disimpan apa adanya), `Level` TINYINT DEFAULT 1, `Addtime`, `UpdateTime`
+- `Level` hak akses halaman web: 1 = Full Akses, 2 = Full Akses tanpa Menu User,
+  5 = hanya View tanpa Menu User. Migrasi startup menambah kolom `Level` bila belum ada.
+- Dibuat otomatis; bila tabel kosong diisi satu akun default dari
+  `DEFAULT_LOGIN_USER`/`DEFAULT_LOGIN_PASSWORD` (Level 1). Akun lain lewat UI Master Users.
+
+`Continers_apk` (nama tabel sesuai permintaan; dulu `Pallet_Listing`) — PK (`PalletNo`)
 - Daftar container yang dikirim APK lewat `POST /api/listing-pallets`; `UserID`, `UpdateTime`.
+- Butuh approval sebelum masuk ke `Containers`: `IsApproved` TINYINT(1) DEFAULT 0,
+  `ApprovedBy`, `ApprovedAt`, `Addtime`, `UpdateTime`.
 - Ikut digabungkan pada `GET /api/listing-pallets` (tetap disaring `IsArrivalCheck = 0`).
-- Dibuat otomatis (`CREATE TABLE IF NOT EXISTS`) agar database baru langsung bisa dipakai.
+- Dibuat otomatis (`CREATE TABLE IF NOT EXISTS`) saat start. Bila tabel lama `Pallet_Listing` ada,
+  isinya dipindahkan ke `Continers_apk`.
 
 Pool memakai `dateStrings: true` supaya DATETIME dikembalikan sebagai string
 `YYYY-MM-DD HH:mm:ss` (konsisten dengan payload ekspor aplikasi), dan
@@ -119,11 +146,16 @@ Jika `API_TOKEN` diisi: header `Authorization: Bearer <token>` atau `x-api-token
 | Method | Path | Keterangan |
 | --- | --- | --- |
 | GET | `/api/health` | Cek server + koneksi DB (tanpa token) |
+| GET | `/api/login` | Validasi akun operator (tanpa token); body JSON `{ UserID, Password }` |
 | POST | `/api/arrival-checks` | Upsert satu/banyak record (`{ UserID, records: [...] }`) |
 | POST | `/api/arrival-checks/photos` | Upsert foto (`{ UserID, photos: [{ PalletNo, SackNo, Type, Mime, Base64 }] }`) |
 | GET | `/api/arrival-checks?palletNo=&sackNo=&limit=&offset=&updatedSince=` | Daftar record (limit 1..5000, default 500; `updatedSince` filter `UpdateTime >=`) |
-| GET | `/api/listing-pallets` | Gabungan master list + `Pallet_Listing` dengan `IsArrivalCheck = 0`, unik, trim/uppercase |
-| POST | `/api/listing-pallets` | Upsert daftar container dari APK ke `Pallet_Listing` (`{ UserID, pallets: [...] }`) |
+| GET | `/api/listing-pallets` | Gabungan master list + `Continers_apk` dengan `IsArrivalCheck = 0`, unik, trim/uppercase |
+| POST | `/api/listing-pallets` | Upsert daftar container dari APK ke `Continers_apk` (`{ UserID, pallets: [...] }`), menunggu approval |
+| GET | `/api/container-apk` | Daftar `Continers_apk` + status approval dan `InContainers` (sudah masuk `Containers` atau belum) |
+| POST | `/api/container-apk/approve` | Setujui container APK (`{ UserID, pallets: [...] }`): masukkan ke `Containers` lalu `IsApproved = 1` |
+| POST | `/api/container-apk/:palletNo/unapprove` | Batalkan approval (container tetap di `Containers`) |
+| DELETE | `/api/container-apk/:palletNo` | Hapus container APK dari daftar |
 | GET | `/api/arrival-checks/:palletNo/:sackNo` | Satu record |
 | GET | `/api/arrival-checks/:palletNo/:sackNo/photos` | Foto milik record (Type, Mime, Base64, UpdateTime) |
 | GET | `/api/arrival-checks/:palletNo/:sackNo/optional-defects` | Optional defect milik record |
@@ -132,11 +164,35 @@ Jika `API_TOKEN` diisi: header `Authorization: Bearer <token>` atau `x-api-token
 | POST | `/api/container` | Tandai satu container aktif (tidak menonaktifkan yang lain) |
 | DELETE | `/api/container` | Nonaktifkan semua container aktif |
 | GET | `/api/containers` | Daftar container (`IsActive`, `IsArrivalCheck`, `BeratAwal` = total `grossKg`) + `active` pertama |
+| POST | `/api/containers` | Tambah container (`{ ContainerNo, UserID }`); 409 bila sudah ada |
+| PUT | `/api/containers/:containerNo` | Ubah `ContainerNo`/`UserID` container (404 bila tidak ada, 409 bila bentrok) |
 | POST | `/api/containers/:containerNo/activate` | Aktifkan container |
 | POST | `/api/containers/:containerNo/deactivate` | Nonaktifkan container |
 | DELETE | `/api/containers/:containerNo` | Hapus container + foto (`Arrival_Check_Photos`) & optional defect miliknya |
+| GET | `/api/apk-sync-notes` | Dokumen `APK_SYNC_NOTES.md` (Markdown) untuk APK; mengikuti auth token |
+| GET | `/api/users` | Daftar user (tanpa password) |
+| POST | `/api/users` | Tambah user (`{ UserID, Password }`); 409 bila sudah ada |
+| PUT | `/api/users/:userId` | Ubah `UserID`/`Password` user (404 bila tidak ada, 409 bila bentrok) |
+| DELETE | `/api/users/:userId` | Hapus user |
 | GET | `/` | Halaman data (static dari `public/`) |
 | GET | `/api/container` (browser) | Halaman kelola container bila `Accept: text/html` |
+| GET | `/api/user` (browser) | Halaman kelola user bila `Accept: text/html` (JSON dialihkan ke `/api/users`) |
+
+### Login operator (`GET /api/login`)
+
+APK memvalidasi login ke server sebelum masuk Main Menu. Endpoint ini publik
+(tidak memerlukan `API_TOKEN`) dan memakai body JSON pada request GET:
+
+```json
+{ "UserID": "igam", "Password": "123" }
+```
+
+Response selalu HTTP 200 untuk kredensial yang diproses (kecuali body kosong ->
+400): sukses `{ "status": "Sukses", "Msg": "Login berhasil" }`, gagal
+`{ "status": "Gagal", "Msg": "Password Salah" }` atau
+`{ "status": "Gagal", "Msg": "User tidak ditemukan" }`. APK membandingkan
+`status` secara case-insensitive. Akun dicek ke tabel `Users`.
+Sesi 4 jam disimpan di sisi APK; tidak ada endpoint tambahan.
 
 ### Penanda IsArrivalCheck
 
@@ -144,7 +200,7 @@ Jika `API_TOKEN` diisi: header `Authorization: Bearer <token>` atau `x-api-token
 diisi Standard (`ngNetoQty` dan `ngNetoKg` terisi); kurang dari 20 tetap 0. Status
 dihitung ulang setiap `POST /api/arrival-checks`.
 `GET /api/listing-pallets` hanya mengirim container yang masih 0 (baik dari master list
-maupun `Pallet_Listing`), sehingga APK tidak menerima container yang sudah arrival check.
+maupun `Continers_apk`), sehingga APK tidak menerima container yang sudah arrival check.
 Halaman kelola container (`/api/container` di browser) menampilkan status ini per container.
 
 ### Panduan GET, push (POST), dan CRUD melalui UI
@@ -229,16 +285,45 @@ berikut:
   **Simpan**. UI mengirim `POST /api/container` dan container itu ditandai aktif
   tanpa menonaktifkan yang lain (`IsActive = 1`). Nilai ini dapat dibaca melalui
   `GET /api/container`; **Nonaktifkan Semua** mengirim `DELETE /api/container`.
-- **Kelola container:** halaman `http://<alamat-server>:8080/api/container`
-  (browser) untuk tambah/edit/hapus serta mengaktifkan/menonaktifkan banyak
-  container sekaligus.
+- **Kelola container:** halaman `http://<alamat-server>:8080/MasterContainers` atau
+  `http://<alamat-server>:8080/api/container` (browser) untuk tambah/edit/hapus serta
+  mengaktifkan/menonaktifkan banyak container sekaligus.
+- **Kelola user:** halaman `http://<alamat-server>:8080/MasterUsers` atau
+  `http://<alamat-server>:8080/api/user` (browser) untuk
+  menambah user dan mengatur password. Daftar user tidak menampilkan password;
+  edit mengirim password baru lewat `PUT /api/users/:userId`.
+- **Login halaman web:** `http://<alamat-server>:8080/login` (wajib sebelum membuka
+  halaman web). Setelah login langsung masuk ke **`/Main`** (dashboard gudang);
+  `next` hanya dipakai bila halaman yang dituju sebelumnya memang memintanya.
+  Sesi disimpan di cookie `scanwh_session`
+  (HttpOnly, 4 jam); logout lewat `POST /logout`. Halaman memakai tabel `Users`
+  yang sama dengan login APK. Menu bar di topbar (tombol **Menu**, bisa
+  hide/show, tersimpan di localStorage) berisi tautan Main Gudang, Master Containers,
+  Container APK, Master Users, Data Arrival Check, dan Logout.
+- **Main Gudang:** halaman `http://<alamat-server>:8080/Main` (wajib login;
+  `/home` dan `/dashboard` dialihkan ke sini). Menampilkan KPI (total container,
+  aktif, arrival check selesai/belum, menunggu approval APK, total Berat Awal),
+  tabel status container (Berat Awal, karung x/20, progres, status),
+  antrian approval APK, dan aktivitas terbaru. Data diambil dari
+  `/api/containers`, `/api/arrival-checks`, `/api/container-apk`, `/api/health`.
+- **Data Arrival Check:** halaman `http://<alamat-server>:8080/DataArrival`
+  (wajib login; `/` dialihkan ke sini). Pilih No Container (combobox gabungan
+  `/api/listing-pallets`, `/api/containers`, `/api/pallets`) lalu **Tampilkan**.
+  Grid: `NO (No. Sack)` 1..20 + child kolom `Tuber (Qty)`/`Kg` untuk STANDARD,
+  OVER SIZE, UNDERSIZE, DRY ROT, WET ROT, MECH. DMG, CRACK, MALFORMATION, SCABIES,
+  NEMATODE, INSECT, Optional (kolom per nama defect), dan TOTAL. Ada tabel
+  ringkasan container, tombol **Export Excel** (`.xls` HTML) dan **Copy**
+  (tab-separated, siap tempel di Excel).
 - **Arrival Check:** UI belum menyediakan form create, edit, atau delete record.
   Data Arrival Check hanya ditampilkan; pembuatan/pembaruan dilakukan lewat
   `POST /api/arrival-checks` dari APK atau klien API. Tidak ada endpoint DELETE.
 
-UI halaman web mengirim token lewat `public/auth.js` (`ScanWHAuth.apiFetch`): saat
-server menjawab 401, browser meminta token sekali lalu menyimpannya di localStorage
-(`scanwh.apiToken`). Tombol **Token API** di header untuk mengganti/menghapus token.
+`/api/*` (kecuali `/api/health`, `/api/login`, `/api/session`) menerima **salah satu**:
+sesi login halaman web (cookie `scanwh_session` dari `/login`) atau token API
+(`Authorization: Bearer <token>` / `X-Api-Token`, dipakai APK). Jadi halaman web yang sudah
+login tidak perlu token. `public/auth.js` (`ScanWHAuth.apiFetch`) tetap ada untuk halaman lama
+(`index.html`, `container.html`): bila server menjawab 401, browser meminta token sekali lalu
+menyimpannya di localStorage (`scanwh.apiToken`).
 
 ### Aturan validasi (di `src/app.js`)
 - `PalletNo`: wajib, di-trim, uppercase, maks 11 karakter.
@@ -267,9 +352,11 @@ server menjawab 401, browser meminta token sekali lalu menyimpannya di localStor
 - **Child grid foto**: klik sebuah baris -> panel foto memuat
   `GET /api/arrival-checks/:palletNo/:sackNo/photos` dan menampilkan thumbnail
   (`data:<Mime>;base64,...`). Klik foto untuk memperbesar (overlay, Esc menutup).
-- **Halaman Master Container**: `http://<host>:<port>/api/container` (browser);
-  `/Countainer` dialihkan ke sana. APK tetap menerima JSON di URL yang sama
-  (dibedakan dari header `Accept`). Fitur:
+- **Halaman Master Container**: `http://<host>:<port>/MasterContainers` (URL pendek,
+  langsung halaman) atau `http://<host>:<port>/api/container` (browser);
+  `/MasterContainer` dialihkan ke `/MasterContainers`, `/Countainer` dialihkan ke
+  `/api/container`. APK tetap menerima JSON di `/api/container` (dibedakan dari
+  header `Accept`). Fitur:
   - Grid daftar container dengan kolom **Berat Awal** (SUM `grossKg` semua karung
     container) sebelum **Arrival Check**; aktif/nonaktif boleh banyak.
   - Tambah/Edit memakai **popup modal**; tombol **+ Tambah** ada di header
@@ -375,3 +462,92 @@ setelah instalasi atau sediakan layar konfigurasi.
 - Endpoint thumbnail (resize) agar payload foto lebih kecil.
 - Input token API di halaman UI / login sederhana.
 - Hapus folder lama `C:\Igam\ScanWH\api` setelah yakin tidak dipakai.
+
+## Riwayat Perubahan (dicatat oleh AI)
+
+<!-- MARK: AI-CHANGELOG -->
+
+Entri ditandai `[AI]` ditulis oleh asisten AI (opencode). Tanggal format `YYYY-MM-DD`.
+
+- [AI] 2026-12-11: `GET /api/login` — cari user dengan `LOWER(UserID) = LOWER(?)`
+  agar user yang ada tidak dianggap "tidak ditemukan" karena beda huruf besar/kecil;
+  UserID di-trim. `validateUserId` menolak UserID yang mengandung spasi.
+- [AI] 2026-12-11: TraceLog mencatat **response** juga (bukan hanya request):
+  `Deskripsi` = method + URL + status + durasi, `Body:` request, `Response:` body
+  yang dikirim server (disanitasi field `Password`, dipotong `TRACE_MAX_CHARS`).
+- [AI] 2026-12-11: `start.ps1`/`stat.ps1`/`stop.ps1` mendeteksi API yang dijalankan
+  lewat `npm start` (command line relatif `src/server.js`) dan proses pemilik port
+  dari `.env`; start tidak lagi gagal `EADDRINUSE` bila API sudah berjalan, stat
+  melewati health check bila port tidak listen dan mencoba ulang sekali bila gagal.
+- [AI] 2026-12-11: Halaman web Master Container/User: login sesi cookie
+  (`/login`, `POST /logout`, `/api/session`), menu bar hide/show, URL pendek
+  `/MasterContainers` dan `/MasterUsers` (yang lama dialihkan).
+- [AI] 2026-12-11: `Pallet_Listing` -> `Continers_apk` (nama sesuai permintaan) dengan
+  approval (`IsApproved`, `ApprovedBy`, `ApprovedAt`); API
+  `/api/container-apk` (+ approve/unapprove/delete) dan halaman `/ContainerApk`.
+  Isi tabel lama dipindahkan sekali saat start.
+- [AI] 2026-12-11: Halaman `/Main` (dashboard gudang) dan login sukses selalu
+  diarahkan ke `/Main`; `/home` dan `/dashboard` dialihkan ke sana.
+- [AI] 2026-12-11: Halaman `/DataArrival` (combobox No Container + grid 2 baris
+  header per karung, Optional per nama defect, TOTAL, ringkasan container,
+  Export Excel dan Copy). `/` dialihkan ke `/DataArrival`.
+- [AI] 2026-12-11: Perbaikan Copy/Export `/DataArrival`: Total Qty dibulatkan dan
+  Total Kg `toFixed(2)` agar tidak ada artefak floating point (UI sudah benar,
+  matrix teks belum).
+- [AI] 2026-12-11: Card "Status Container" di `/Main`: kolom **Progres** diganti
+  nama menjadi **Awal**, ditambah kolom **Progres ACheck** (jumlah karung yang
+  sudah terisi Standard `ngNetoQty` + `ngNetoKg`; `20/20` = Arrival Check
+  selesai), dan kolom **User** dihapus. KPI selesai/belum ikut memakai hitungan
+  Standard 20/20.
+- [AI] 2026-12-11: Card "Status Container" di `/Main` dirapikan: header rata tengah,
+  nilai Berat Awal/Arrival Check/Status rata tengah, kolom Karung dihapus, dan
+  kolom **Awal** memakai progress bar + teks `x/20` (penuh 100% hijau bila 20/20).
+- [AI] 2026-12-11: `GET /api/listing-pallets` hanya mengirim container yang
+  `Containers.IsActive = 1` ke APK (filter `IsArrivalCheck = 0` tetap berlaku);
+  diterapkan setelah daftar master list + `Continers_apk` digabung.
+- [AI] 2026-12-11: Report di `/DataArrival`: tombol **Report Arrival Check**
+  (form ARRIVAL CHECK seperti contoh, semua jenis defect + Optional, Tubers/KG,
+  20 baris) dan **Report Berat Awal** (pilih 3 No Container berbeda, hanya
+  kolom KG/grossKg). Bisa Print/PDF dan Download HTML.
+- [AI] 2026-12-11: Perbaikan Report Arrival Check: baris No 20 tetap bergaris
+  bawah (aturan global `tbody tr:last-child td` dihapus khusus report), dan
+  footer di bawah tabel hanya "Check by" + tanda tangan (tulisan "ARRIVAL CHECK",
+  "No.container :", dan "Date :" beserta titik-titiknya dihapus).
+- [AI] 2026-12-11: Perbaikan Report Berat Awal: 3 container dirender dalam satu
+  lembar/kertas (satu `report-sheet`, masing-masing `report-form`), header kolom
+  `No | RAW | KG` terpisah (bukan RAW dengan sub KG), baris No 20 bergaris bawah,
+  dan footer ("Arrival Check", "No.cont :", "Date :") dihapus.
+- [AI] 2026-12-11: Report Arrival Check: tanda tangan `(........)` dipindah tepat di
+  bawah baris "Check by : ......" dan diisi `UserID` dari `Arrival_Check_Tmp`
+  (unik, dipisah koma; titik-titik bila tidak ada record).
+- [AI] 2026-12-11: Report Berat Awal: lembar A4 portrait (print `@page` portrait
+  untuk report ini), judul "ARRIVAL CHECK" hanya sekali di tengah atas, 3 tabel
+  diperkecil agar muat 1 halaman, dan label "CONTAINER NUMBER :" diganti
+  "No. Cont :". Report Arrival Check tetap landscape.
+- [AI] 2026-12-11: Report Arrival Check: perbaikan print (print CSS tidak lagi
+  memakai `position: absolute`/`visibility` sehingga header tabel ikut tercetak;
+  `print-color-adjust: exact`, `thead` table-header-group, `th` static),
+  UserID dipindah ke atas garis titik-titik "Check by", dan barcode Code 39 (SVG,
+  dibuat sendiri di `data-arrival.js`) berisi ContainerNo + UserID + tanggal
+  (YYYYMMDD) di pojok kanan bawah, sejajar Check by.
+- [AI] 2026-12-11: Barcode Report Arrival Check diganti menjadi **QR Code** dengan
+  logo di tengah (`public/Logo.png`, disalin dari `C:\Igam\Contoh\Logo.png`).
+  Library `qrcode-generator` (MIT, Kazuhiko Arase) di-vendor di
+  `public/vendor/qrcode.js`; QR dirender sebagai SVG inline (ECC level H) berisi
+  ContainerNo + UserID + tanggal, logo di-embed sebagai data URI agar ikut
+  terekspor saat Download HTML. Kode Code 39 dihapus.
+- [AI] 2026-12-11: Report Berat Awal dirapikan: "Date :" hanya sekali di bawah judul
+  "ARRIVAL CHECK", 3 tabel dibuat memanjang mengisi kertas A4 portrait (font
+  diperbesar ke 11px), dan garis pembatas vertikal antar tabel dihapus.
+- [AI] 2026-12-11: Report Berat Awal: validasi "wajib 3 container" dihapus - cukup
+  1-3 No Container (kosong diabaikan, duplikat tetap ditolak); default hanya
+  container pertama. Nilai Kg (grossKg) diperbesar ke 14px, rata tengah kiri-kanan.
+- [AI] 2026-12-11: Kolom **Level** di tabel `Users` untuk hak akses
+  (1 = Full Akses, 2 = Full Akses tanpa Menu User, 5 = hanya View tanpa Menu User);
+  migrasi startup menambah kolom bila belum ada, CRUD `/api/users` menerima
+  `Level`, sesi web menyimpan level, `/api/session` mengembalikan `level` +
+  `levelLabel`, `GET /api/login` (APK) menambah `Level`/`LevelName` pada respons sukses.
+  Halaman Master Users hanya untuk level 1; menu User disembunyikan untuk level 2
+  dan 5; level 5 hanya boleh GET (POST/PUT/DELETE dari sesi web ditolak 403) dan
+  kontrol edit disembunyikan di UI.
+

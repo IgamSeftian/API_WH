@@ -11,6 +11,24 @@ Gunakan dokumen ini sebagai kontrak saat menambahkan atau memperbaiki sinkronisa
 - APK dan server harus dapat saling menjangkau di jaringan. Jangan hardcode `127.0.0.1` sebagai alamat server di APK; pada HP, alamat itu menunjuk ke HP sendiri.
 - Dokumen panduan ini juga tersedia dari server di `GET /api/apk-sync-notes` sebagai Markdown. Endpoint itu mengikuti autentikasi API jika token diaktifkan.
 
+## Login operator
+
+Sebelum masuk Main Menu, APK memvalidasi akun ke server. Endpoint ini publik (tidak butuh token) dan menerima body JSON pada request GET:
+
+```http
+GET /api/login
+Content-Type: application/json
+
+{ "UserID": "igam", "Password": "123" }
+```
+
+- Sukses: `{ "status": "Sukses", "Msg": "Login berhasil" }`.
+- Gagal: `{ "status": "Gagal", "Msg": "Password Salah" }` atau `{ "status": "Gagal", "Msg": "User tidak ditemukan" }`.
+- Bandingkan `status` secara case-insensitive (`Sukses`/`sukses`). Pesan error dibaca dari `Msg` (fallback `msg`/`message`/`error`).
+- Timeout 10 detik. Bila jaringan gagal, tolak login dan minta operator coba lagi.
+- Akun tersimpan di tabel `Users` di server; akun default `igam/123` dibuat saat tabel masih kosong.
+- Setelah sukses, sesi 4 jam disimpan di APK (SharedPreferences). Setelah 4 jam operator harus login lagi; tidak ada endpoint server untuk sesi.
+
 ## Urutan saat mulai sinkronisasi
 
 1. Panggil `GET /api/health`. Respons sukses berisi `ok: true` dan `database: "connected"`. Jika gagal, tetap izinkan pemakaian data lokal dan beri status belum tersinkron.

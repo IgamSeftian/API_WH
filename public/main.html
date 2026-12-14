@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Main · Gudang ScanWH</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/menu.css">
+  <link rel="stylesheet" href="/main.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-title">
+      <div class="menu-anchor">
+        <button id="menuToggle" class="menu-toggle" type="button" aria-controls="mainMenu" aria-expanded="false">
+          <span class="menu-icon" aria-hidden="true"><span></span><span></span><span></span></span>
+          Menu
+          <span class="menu-caret" aria-hidden="true">▼</span>
+        </button>
+        <nav id="mainMenu" class="main-menu" hidden aria-label="Menu utama">
+          <a href="/Main" class="active">Main Gudang</a>
+          <a href="/MasterContainers">Master Containers</a>
+          <a href="/ContainerApk">Container APK</a>
+          <a href="/MasterUsers">Master Users</a>
+          <a href="/DataArrival">Data Arrival Check</a>
+          <hr class="menu-sep">
+          <form method="post" action="/logout">
+            <button type="submit">Logout</button>
+          </form>
+        </nav>
+      </div>
+      <div>
+        <h1>Gudang</h1>
+        <p class="subtitle">Ringkasan status container &amp; pengolahan gudang ScanWH</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span id="sessionInfo" class="session-info"></span>
+      <span id="healthStatus" class="status status--loading">Menghubungkan…</span>
+    </div>
+  </header>
+
+  <main class="main-page">
+    <section class="welcome-card">
+      <div class="welcome-text">
+        <h2 id="welcomeTitle">Selamat datang</h2>
+        <p id="welcomeSubtitle" class="summary">Memuat ringkasan gudang…</p>
+      </div>
+      <div class="welcome-tools">
+        <label class="auto-refresh">
+          <input id="autoRefresh" type="checkbox"> Muat ulang otomatis tiap 30 detik
+        </label>
+        <button id="refreshButton" class="btn" type="button">Muat Ulang</button>
+      </div>
+    </section>
+
+    <p id="message" class="form-message" role="status" aria-live="polite"></p>
+
+    <section class="kpi-grid" aria-label="Ringkasan gudang">
+      <article class="kpi">
+        <span class="kpi-icon kpi-icon--blue" aria-hidden="true">C</span>
+        <div>
+          <p class="kpi-label">Total Container</p>
+          <p id="kpiContainers" class="kpi-value">—</p>
+          <p id="kpiContainersSub" class="kpi-sub">di master container</p>
+        </div>
+      </article>
+      <article class="kpi">
+        <span class="kpi-icon kpi-icon--green" aria-hidden="true">A</span>
+        <div>
+          <p class="kpi-label">Container Aktif</p>
+          <p id="kpiActive" class="kpi-value">—</p>
+          <p id="kpiActiveSub" class="kpi-sub">sedang dipakai APK</p>
+        </div>
+      </article>
+      <article class="kpi">
+        <span class="kpi-icon kpi-icon--teal" aria-hidden="true">✓</span>
+        <div>
+          <p class="kpi-label">Arrival Check Selesai</p>
+          <p id="kpiDone" class="kpi-value">—</p>
+          <p id="kpiDoneSub" class="kpi-sub">semua karung terisi</p>
+        </div>
+      </article>
+      <article class="kpi">
+        <span class="kpi-icon kpi-icon--amber" aria-hidden="true">…</span>
+        <div>
+          <p class="kpi-label">Belum Selesai</p>
+          <p id="kpiPending" class="kpi-value">—</p>
+          <p id="kpiPendingSub" class="kpi-sub">masih diproses</p>
+        </div>
+      </article>
+      <article class="kpi">
+        <span class="kpi-icon kpi-icon--purple" aria-hidden="true">↥</span>
+        <div>
+          <p class="kpi-label">Menunggu Approval APK</p>
+          <p id="kpiApkPending" class="kpi-value">—</p>
+          <p class="kpi-sub">container kiriman APK</p>
+        </div>
+      </article>
+      <article class="kpi">
+        <span class="kpi-icon kpi-icon--slate" aria-hidden="true">kg</span>
+        <div>
+          <p class="kpi-label">Total Berat Awal</p>
+          <p id="kpiWeight" class="kpi-value">—</p>
+          <p id="kpiWeightSub" class="kpi-sub">dari seluruh karung</p>
+        </div>
+      </article>
+    </section>
+
+    <div class="main-columns">
+      <section class="card card--wide">
+        <div class="card-head">
+          <h2>Status Container</h2>
+          <span id="containerCountLabel" class="summary">Memuat…</span>
+        </div>
+        <div class="table-wrap">
+          <table class="status-table">
+            <thead><tr>
+              <th>Container No</th>
+              <th>Berat Awal (kg)</th>
+              <th>Awal</th>
+              <th>Progres ACheck</th>
+              <th>Arrival Check</th>
+              <th>Status</th>
+            </tr></thead>
+            <tbody id="containerRows"></tbody>
+          </table>
+          <p id="containerEmpty" class="empty" hidden>Belum ada container di master.</p>
+        </div>
+        <p class="container-hint summary">
+          Kelola container di <a href="/MasterContainers">Master Containers</a>.
+        </p>
+      </section>
+
+      <div class="main-side">
+        <section class="card">
+          <div class="card-head">
+            <h2>Antrian Approval APK</h2>
+            <a class="small-link" href="/ContainerApk">Lihat semua</a>
+          </div>
+          <ul id="apkPendingList" class="plain-list"></ul>
+          <p id="apkPendingEmpty" class="empty" hidden>Tidak ada container menunggu approval.</p>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h2>Aktivitas Terbaru</h2>
+            <span id="activityLabel" class="summary"></span>
+          </div>
+          <ul id="activityList" class="plain-list"></ul>
+          <p id="activityEmpty" class="empty" hidden>Belum ada aktivitas arrival check.</p>
+        </section>
+
+        <section class="card">
+          <div class="card-head"><h2>Akses Cepat</h2></div>
+          <div class="quick-links">
+            <a href="/MasterContainers" class="quick-link">
+              <strong>Master Containers</strong>
+              <span>Kelola container &amp; aktifkan untuk APK</span>
+            </a>
+            <a href="/ContainerApk" class="quick-link">
+              <strong>Container APK</strong>
+              <span>Approval container kiriman APK</span>
+            </a>
+            <a href="/MasterUsers" class="quick-link">
+              <strong>Master Users</strong>
+              <span>Akun operator &amp; password</span>
+            </a>
+            <a href="/DataArrival" class="quick-link">
+              <strong>Data Arrival Check</strong>
+              <span>Lihat detail karung &amp; foto</span>
+            </a>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <script src="/menu.js"></script>
+  <script src="/main.js"></script>
+</body>
+</html>
