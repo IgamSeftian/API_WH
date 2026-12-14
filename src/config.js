@@ -58,4 +58,6 @@ module.exports = {
   // Pencatatan TraceLog: bisa dimatikan dan dibatasi panjang Deskripsi.
   traceEnabled: !['0', 'false', 'off'].includes(String(env.TRACE_LOG || '1').trim().toLowerCase()),
   traceMaxChars: Number(env.TRACE_MAX_CHARS || 20000),
+  // Masa berlaku token login APK (GET /api/login), dalam hari.
+  apkTokenTtlDays: Math.max(1, Math.floor(Number(env.APK_TOKEN_TTL_DAYS || 30)) || 30),
 };

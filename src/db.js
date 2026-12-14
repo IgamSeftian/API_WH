@@ -99,6 +99,20 @@ CREATE TABLE IF NOT EXISTS \`Users\` (
   PRIMARY KEY (\`UserID\`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`;
 
+// Token login APK dari GET /api/login. Yang disimpan hanya hash SHA-256 token,
+// bukan token aslinya. Token dianggap tidak berlaku bila kedaluwarsa atau
+// UserID-nya sudah tidak ada di tabel Users.
+const CREATE_API_TOKENS_TABLE = `
+CREATE TABLE IF NOT EXISTS \`ApiTokens\` (
+  \`TokenHash\` CHAR(64) NOT NULL,
+  \`UserID\` VARCHAR(100) NOT NULL,
+  \`ExpiresAt\` DATETIME NOT NULL,
+  \`Addtime\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (\`TokenHash\`),
+  KEY \`idx_ApiTokens_UserID\` (\`UserID\`),
+  KEY \`idx_ApiTokens_ExpiresAt\` (\`ExpiresAt\`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`;
+
 async function initSchema() {
   await pool.query(CREATE_ARRIVAL_TABLE);
   await pool.query(CREATE_PHOTOS_TABLE);
@@ -107,6 +121,7 @@ async function initSchema() {
   await pool.query(CREATE_CONTAINERS_APK_TABLE);
   await pool.query(CREATE_TRACE_LOG_TABLE);
   await pool.query(CREATE_USERS_TABLE);
+  await pool.query(CREATE_API_TOKENS_TABLE);
   // Pindahkan isi tabel lama Pallet_Listing (bila ada) ke Continers_apk sekali.
   const [legacyPalletListing] = await pool.query("SHOW TABLES LIKE 'Pallet_Listing'");
   if (legacyPalletListing.length > 0) {

@@ -1,5 +1,5 @@
 # ScanWH API + MySQL khusus. Pakai:
-#   cp .env.example .env   (isi API_TOKEN, DB_PASSWORD, MYSQL_ROOT_PASSWORD)
+#   cp .env.example .env   (isi DB_PASSWORD, MYSQL_ROOT_PASSWORD, DEFAULT_LOGIN_*)
 #   docker compose up -d --build
 # API hanya listen di 127.0.0.1:${API_PUBLISH_PORT}; akses dari luar lewat nginx
 # (contoh: deploy/nginx-apiwh.conf). MySQL tidak di-publish ke host sama sekali.
@@ -21,7 +21,9 @@ services:
       DB_PASSWORD: ${DB_PASSWORD}
       DB_NAME: ${DB_NAME:-scanwh}
       DB_POOL_SIZE: ${DB_POOL_SIZE:-10}
-      API_TOKEN: ${API_TOKEN:?API_TOKEN wajib diisi di .env}
+      # Opsional (transisi APK lama). APK baru memakai token dari GET /api/login.
+      API_TOKEN: ${API_TOKEN:-}
+      APK_TOKEN_TTL_DAYS: ${APK_TOKEN_TTL_DAYS:-30}
       CORS_ORIGINS: ${CORS_ORIGINS:-}
       TRUST_PROXY: ${TRUST_PROXY:-loopback, uniquelocal}
       TZ: ${TZ:-Asia/Jakarta}
