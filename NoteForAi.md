@@ -72,7 +72,8 @@ Semua konfigurasi, termasuk koneksi database, dibaca dari `.env` di root project
 | `TRUST_PROXY` | (kosong) | Setelan `trust proxy` Express saat di balik nginx |
 | `PALLET_LIST_TABLE` | `Containers` | Tabel sumber GET `/api/listing-pallets` (wajib punya kolom `IsArrivalCheck`) |
 | `PALLET_LIST_COLUMN` | `ContainerNo` | Kolom sumber daftar container |
-| `API_TOKEN` | (kosong) | Jika diisi, semua `/api/*` (kecuali health) wajib token |
+| `API_TOKEN` | (kosong) | Opsional: token bersama untuk APK lama (masa transisi). Kosong = hanya login user |
+| `APK_TOKEN_TTL_DAYS` | 30 | Masa berlaku token login APK dari `GET /api/login` |
 | `PHOTO_MAX_BYTES` | 8388608 | Batas 1 foto setelah base64 di-decode |
 | `BODY_LIMIT` | 40mb | Batas payload JSON |
 | `DEFAULT_LOGIN_USER` | `igam` | Akun login default, diisi hanya saat tabel `Users` kosong |
@@ -141,7 +142,10 @@ Pool memakai `dateStrings: true` supaya DATETIME dikembalikan sebagai string
 
 ## Endpoint
 Semua response JSON `{ ok: true, ... }`; error `{ ok: false, error }`.
-Jika `API_TOKEN` diisi: header `Authorization: Bearer <token>` atau `x-api-token`.
+Semua `/api/*` kecuali `health`, `login`, `logout`, `session` wajib salah satu: cookie sesi web
+(`/login`), token login APK (`Authorization: Bearer <Token>` dari `GET /api/login`, hash-nya di
+tabel `ApiTokens`), atau `API_TOKEN` bersama bila diisi. Level user berlaku untuk sesi web dan
+token APK (Level 5 hanya GET, `/api/users` hanya Level 1). Token APK dicabut saat user diubah/dihapus.
 
 | Method | Path | Keterangan |
 | --- | --- | --- |
@@ -188,11 +192,12 @@ APK memvalidasi login ke server sebelum masuk Main Menu. Endpoint ini publik
 ```
 
 Response selalu HTTP 200 untuk kredensial yang diproses (kecuali body kosong ->
-400): sukses `{ "status": "Sukses", "Msg": "Login berhasil" }`, gagal
+400): sukses `{ "status": "Sukses", "Msg": "Login berhasil", "UserID", "Level", "LevelName", "Token", "TokenExpiresAt" }`, gagal
 `{ "status": "Gagal", "Msg": "Password Salah" }` atau
 `{ "status": "Gagal", "Msg": "User tidak ditemukan" }`. APK membandingkan
 `status` secara case-insensitive. Akun dicek ke tabel `Users`.
-Sesi 4 jam disimpan di sisi APK; tidak ada endpoint tambahan.
+APK menyimpan `Token` dan mengirimnya sebagai `Authorization: Bearer <Token>`; HTTP 401 = login ulang.
+`POST /api/logout` mencabut token.
 
 ### Penanda IsArrivalCheck
 

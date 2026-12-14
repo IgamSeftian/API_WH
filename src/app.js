@@ -125,7 +125,7 @@ function sanitizeTraceBody(text) {
     if (value && typeof value === 'object') {
       const result = {};
       for (const [key, item] of Object.entries(value)) {
-        result[key] = /password/i.test(key) ? '***' : redact(item);
+        result[key] = /password|token/i.test(key) ? '***' : redact(item);
       }
       return result;
     }
@@ -134,7 +134,7 @@ function sanitizeTraceBody(text) {
   try {
     return JSON.stringify(redact(JSON.parse(text)));
   } catch {
-    return text.replace(/("?password"?\s*[:=]\s*)"[^"]*"/gi, '$1"***"');
+    return text.replace(/("?(?:password|token)"?\s*[:=]\s*)"[^"]*"/gi, '$1"***"');
   }
 }
 
@@ -593,20 +593,76 @@ async function syncContainersArrivalCheck(palletNos, db = pool) {
 const tokenDigest = (value) => crypto.createHash('sha256').update(String(value)).digest();
 const expectedTokenDigest = config.apiToken ? tokenDigest(config.apiToken) : null;
 
-// /api/* boleh diakses dengan salah satu: sesi login halaman web (cookie) atau
-// token API (APK: Authorization: Bearer <token> / X-Api-Token).
-function auth(req, res, next) {
-  if (!expectedTokenDigest) return next();
-  if (getSession(req)) return next();
+function requestToken(req) {
   const header = req.get('authorization') || '';
-  const token = header.toLowerCase().startsWith('bearer ')
+  return header.toLowerCase().startsWith('bearer ')
     ? header.slice(7).trim()
     : (req.get('x-api-token') || '').trim();
-  // Bandingkan hash dengan timingSafeEqual agar waktu respons tidak membocorkan isi token.
-  if (!token || !crypto.timingSafeEqual(tokenDigest(token), expectedTokenDigest)) {
-    return res.status(401).json({ ok: false, error: 'Token API tidak valid' });
+}
+
+// Token login APK: dibuat saat GET /api/login berhasil, disimpan sebagai hash.
+async function createUserToken(userId) {
+  const token = crypto.randomBytes(32).toString('hex');
+  // Bersihkan token kedaluwarsa sekalian agar tabel tidak terus membesar.
+  await pool.query('DELETE FROM `ApiTokens` WHERE `ExpiresAt` <= NOW()');
+  await pool.query(
+    'INSERT INTO `ApiTokens` (`TokenHash`, `UserID`, `ExpiresAt`) '
+    + 'VALUES (?, ?, DATE_ADD(NOW(), INTERVAL ? DAY))',
+    [tokenDigest(token).toString('hex'), userId, config.apkTokenTtlDays],
+  );
+  const [rows] = await pool.query(
+    'SELECT `ExpiresAt` FROM `ApiTokens` WHERE `TokenHash` = ?',
+    [tokenDigest(token).toString('hex')],
+  );
+  return { token, expiresAt: rows[0]?.ExpiresAt ?? null };
+}
+
+// Level diambil dari tabel Users saat itu juga, jadi perubahan level atau user
+// yang dihapus langsung berlaku tanpa menunggu token kedaluwarsa.
+async function findUserToken(token) {
+  const [rows] = await pool.query(
+    'SELECT u.`UserID`, u.`Level` FROM `ApiTokens` t '
+    + 'JOIN `Users` u ON u.`UserID` = t.`UserID` '
+    + 'WHERE t.`TokenHash` = ? AND t.`ExpiresAt` > NOW() LIMIT 1',
+    [tokenDigest(token).toString('hex')],
+  );
+  return rows[0] || null;
+}
+
+async function revokeUserTokens(userId) {
+  await pool.query('DELETE FROM `ApiTokens` WHERE `UserID` = ?', [userId]);
+}
+
+// /api/* wajib salah satu dari:
+// 1. sesi login halaman web (cookie dari /login),
+// 2. token login APK dari GET /api/login (Authorization: Bearer <token>),
+// 3. API_TOKEN bersama dari .env (opsional, untuk APK lama selama masa transisi).
+// Hasilnya disimpan di req.authUser; level user dipakai untuk pembatasan hak akses.
+async function auth(req, res, next) {
+  try {
+    const session = getSession(req);
+    if (session) {
+      req.authUser = { userId: session.userId, level: Number(session.level) || 1, via: 'session' };
+      return next();
+    }
+    const token = requestToken(req);
+    if (!token) {
+      return res.status(401).json({ ok: false, error: 'Silakan login terlebih dahulu' });
+    }
+    // Bandingkan hash dengan timingSafeEqual agar waktu respons tidak membocorkan isi token.
+    if (expectedTokenDigest && crypto.timingSafeEqual(tokenDigest(token), expectedTokenDigest)) {
+      req.authUser = { userId: null, level: 1, via: 'api-token' };
+      return next();
+    }
+    const user = await findUserToken(token);
+    if (!user) {
+      return res.status(401).json({ ok: false, error: 'Token tidak valid atau sudah kedaluwarsa, silakan login ulang' });
+    }
+    req.authUser = { userId: user.UserID, level: Number(user.Level) || 1, via: 'user-token' };
+    return next();
+  } catch (error) {
+    return next(error);
   }
-  return next();
 }
 
 app.get('/api/health', async (req, res) => {
@@ -647,7 +703,17 @@ app.get('/api/login', async (req, res, next) => {
       return res.json({ status: 'Gagal', Msg: 'Password Salah' });
     }
     const level = Number(rows[0].Level) || 1;
-    return res.json({ status: 'Sukses', Msg: 'Login berhasil', Level: level, LevelName: levelLabel(level) });
+    const { token, expiresAt } = await createUserToken(rows[0].UserID);
+    return res.json({
+      status: 'Sukses',
+      Msg: 'Login berhasil',
+      UserID: rows[0].UserID,
+      Level: level,
+      LevelName: levelLabel(level),
+      // APK menyimpan Token lalu mengirim "Authorization: Bearer <Token>" di request berikutnya.
+      Token: token,
+      TokenExpiresAt: expiresAt,
+    });
   } catch (error) {
     return next(error);
   }
@@ -664,6 +730,19 @@ app.get('/api/session', (req, res) => {
     level,
     levelLabel: level ? levelLabel(level) : null,
   });
+});
+
+// Logout APK: token yang dikirim dicabut. Selalu ok agar APK bisa langsung keluar.
+app.post('/api/logout', async (req, res, next) => {
+  try {
+    const token = requestToken(req);
+    if (token) {
+      await pool.query('DELETE FROM `ApiTokens` WHERE `TokenHash` = ?', [tokenDigest(token).toString('hex')]);
+    }
+    res.json({ ok: true });
+  } catch (error) {
+    next(error);
+  }
 });
 
 app.use('/api', auth);
@@ -718,12 +797,11 @@ app.post('/logout', (req, res) => {
   res.redirect(302, '/login');
 });
 
-// Batasi hak akses berbasis sesi web. Request tanpa cookie sesi (mis. APK)
-// tidak terpengaruh aturan ini.
+// Batasi hak akses sesuai level user (sesi web maupun token login APK).
+// API_TOKEN bersama dianggap Full Akses.
 app.use('/api', (req, res, next) => {
-  const session = getSession(req);
-  if (!session) return next();
-  const level = Number(session.level) || 1;
+  if (!req.authUser) return next();
+  const level = Number(req.authUser.level) || 1;
   const isUsersPath = req.path === '/users' || req.path.startsWith('/users/')
     || req.path === '/user' || req.path.startsWith('/user/');
   if (isUsersPath && level !== 1) {
@@ -1140,6 +1218,8 @@ app.put('/api/users/:userId', async (req, res, next) => {
       if (result.affectedRows === 0) {
         return res.status(404).json({ ok: false, error: 'User tidak ditemukan' });
       }
+      // UserID/password/level diubah: APK user ini harus login ulang.
+      await revokeUserTokens(oldId);
     } catch (error) {
       if (error.code === 'ER_DUP_ENTRY') {
         return res.status(409).json({ ok: false, error: 'UserID sudah terdaftar' });
@@ -1160,6 +1240,7 @@ app.delete('/api/users/:userId', async (req, res, next) => {
     if (result.affectedRows === 0) {
       return res.status(404).json({ ok: false, error: 'User tidak ditemukan' });
     }
+    await revokeUserTokens(userId);
     return res.json({ ok: true, deleted: true });
   } catch (error) {
     return next(error);

@@ -32,8 +32,10 @@ dan izinkan port 8080 di Windows Firewall.
 
 ## Endpoint
 
-Semua endpoint mengembalikan JSON. Jika `API_TOKEN` diisi, sertakan header
-`Authorization: Bearer <token>` atau `x-api-token: <token>` (kecuali health).
+Semua endpoint mengembalikan JSON. Selain `health`, `login`, `logout` dan `session`, semua
+`/api/*` wajib login: halaman web lewat `/login` (cookie), APK lewat header
+`Authorization: Bearer <Token>` dengan `Token` dari `GET /api/login`. `API_TOKEN` (opsional)
+tetap diterima sebagai token bersama untuk APK lama.
 
 | Method | Path | Keterangan |
 | --- | --- | --- |
@@ -129,9 +131,8 @@ tersimpan lokal dan akan dicoba lagi pada penyimpanan berikutnya.
 
 ### Token di halaman web
 
-Bila `API_TOKEN` diisi, halaman web (`/` dan `/api/container`) meminta token sekali
-saat server menjawab 401, lalu menyimpannya di browser (localStorage). Tombol
-**Token API** di header untuk mengganti atau menghapus token (kosongkan isian).
+Halaman web cukup login lewat `/login`; tidak perlu token. Tombol **Token API** di halaman
+lama (`/`, `/api/container`) hanya dipakai bila belum login.
 
 ## Deploy produksi (Docker + nginx)
 
@@ -161,7 +162,7 @@ MySQL tidak di-publish ke host, jadi akses dari luar hanya lewat nginx (HTTPS).
    sudo nginx -t && sudo systemctl reload nginx
    sudo certbot --nginx -d apiwh.saprodi.click
    ```
-5. APK: URL `https://apiwh.saprodi.click` dan token yang sama dengan `API_TOKEN`.
+5. APK: URL `https://apiwh.saprodi.click`, lalu login dengan akun di tabel `Users` (token otomatis dari `GET /api/login`).
 
 Update versi: `git pull && docker compose up -d --build`. Log: `docker compose logs -f api`.
 Backup database: `docker compose exec mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqldump -uroot --single-transaction scanwh' > backup.sql`.

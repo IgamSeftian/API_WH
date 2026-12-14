@@ -6,8 +6,10 @@ Gunakan dokumen ini sebagai kontrak saat menambahkan atau memperbaiki sinkronisa
 
 - Simpan `baseUrl` dan token di pengaturan APK. Contoh format: `http://192.168.1.10:8080` tanpa slash di akhir.
 - Port standar dari `.env` adalah `8080`. Untuk server lokal yang sedang dijalankan pada port alternatif, gunakan port yang ditampilkan oleh server (saat ini `18080`).
-- `GET /api/health` tidak membutuhkan token. Endpoint lain di bawah `/api` membutuhkan token hanya jika `API_TOKEN` di server diisi.
-- Jika token aktif, kirim header `Authorization: Bearer <token>` pada setiap request API selain health. Jangan menaruh token di URL atau log.
+- `GET /api/health`, `GET /api/login`, dan `POST /api/logout` tidak membutuhkan token. Semua endpoint lain di bawah `/api` **wajib** token.
+- Token didapat dari `GET /api/login` (field `Token`), bukan diketik operator. Kirim header `Authorization: Bearer <Token>` pada setiap request API lain. Jangan menaruh token di URL atau log.
+- Bila request API dijawab **HTTP 401**, token sudah kedaluwarsa/dicabut: hapus token tersimpan dan kembali ke layar login.
+- `API_TOKEN` bersama dari `.env` server masih diterima sebagai token (masa transisi APK lama), tapi APK baru tidak perlu menyimpannya.
 - APK dan server harus dapat saling menjangkau di jaringan. Jangan hardcode `127.0.0.1` sebagai alamat server di APK; pada HP, alamat itu menunjuk ke HP sendiri.
 - Dokumen panduan ini juga tersedia dari server di `GET /api/apk-sync-notes` sebagai Markdown. Endpoint itu mengikuti autentikasi API jika token diaktifkan.
 
@@ -22,12 +24,22 @@ Content-Type: application/json
 { "UserID": "igam", "Password": "123" }
 ```
 
-- Sukses: `{ "status": "Sukses", "Msg": "Login berhasil" }`.
+- Sukses:
+  ```json
+  {
+    "status": "Sukses", "Msg": "Login berhasil",
+    "UserID": "igam", "Level": 1, "LevelName": "Full Akses",
+    "Token": "<64 karakter hex>", "TokenExpiresAt": "2027-01-13 10:00:00"
+  }
+  ```
+  Simpan `Token` (dan `TokenExpiresAt`) di penyimpanan aman APK, lalu kirim `Authorization: Bearer <Token>` di semua request berikutnya.
 - Gagal: `{ "status": "Gagal", "Msg": "Password Salah" }` atau `{ "status": "Gagal", "Msg": "User tidak ditemukan" }`.
 - Bandingkan `status` secara case-insensitive (`Sukses`/`sukses`). Pesan error dibaca dari `Msg` (fallback `msg`/`message`/`error`).
 - Timeout 10 detik. Bila jaringan gagal, tolak login dan minta operator coba lagi.
 - Akun tersimpan di tabel `Users` di server; akun default `igam/123` dibuat saat tabel masih kosong.
-- Setelah sukses, sesi 4 jam disimpan di APK (SharedPreferences). Setelah 4 jam operator harus login lagi; tidak ada endpoint server untuk sesi.
+- Token berlaku `APK_TOKEN_TTL_DAYS` hari (default 30). Token langsung tidak berlaku bila user dihapus atau data user (UserID/password/level) diubah dari menu Master Users.
+- Hak akses mengikuti `Level` user: Level 5 hanya boleh GET (POST/PUT/DELETE dijawab 403); hanya Level 1 yang boleh memanggil `/api/users`.
+- Logout: `POST /api/logout` dengan header `Authorization: Bearer <Token>` untuk mencabut token, lalu hapus token di APK.
 
 ## Urutan saat mulai sinkronisasi
 
@@ -44,7 +56,7 @@ Content-Type: application/json
 ```http
 GET /api/container
 Accept: application/json
-Authorization: Bearer <token>   # hanya bila API_TOKEN aktif
+Authorization: Bearer <Token>   # Token dari GET /api/login
 ```
 
 Contoh respons:
@@ -83,7 +95,7 @@ pengelolaan daftar dan pemilihan container aktif dilakukan melalui UI web
 ```http
 GET /api/listing-pallets
 Accept: application/json
-Authorization: Bearer <token>   # hanya bila API_TOKEN aktif
+Authorization: Bearer <Token>   # Token dari GET /api/login
 ```
 
 Contoh respons:
@@ -158,7 +170,7 @@ Gunakan `POST /api/arrival-checks` untuk membuat record baru atau mengirim perub
 ```http
 POST /api/arrival-checks
 Content-Type: application/json
-Authorization: Bearer <token>   # hanya bila API_TOKEN aktif
+Authorization: Bearer <Token>   # Token dari GET /api/login
 ```
 
 Contoh body:
@@ -208,7 +220,7 @@ Kirim foto lewat endpoint terpisah setelah foto tersedia di perangkat. Satu item
 ```http
 POST /api/arrival-checks/photos
 Content-Type: application/json
-Authorization: Bearer <token>   # hanya bila API_TOKEN aktif
+Authorization: Bearer <Token>   # Token dari GET /api/login
 ```
 
 Contoh body:
