@@ -113,9 +113,23 @@ function sanitizeTraceBody(text) {
 
 // Catat setiap push/get/update (dan delete) dari APK ke tabel TraceLog,
 // termasuk body mentahan yang dikirim dan data yang dikembalikan (response).
-// Health dilewati agar log tidak penuh.
+// Health, Trace Log, dan Browser Query dilewati agar log tidak penuh oleh
+// aktivitas halaman admin itu sendiri.
+const TRACE_SKIP_PATHS = ['/health', '/tracelog', '/query'];
+function skipTrace(req) {
+  if (TRACE_SKIP_PATHS.includes(req.path)) return true;
+  // GET /api/session (cek sesi menu bar) dari halaman Trace Log/Browser Query tidak dicatat.
+  if (req.method === 'GET' && req.path === '/session') {
+    try {
+      return ['/TraceLog', '/BrowserQuery'].includes(new URL(req.get('referer') || '').pathname);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
 app.use('/api', (req, res, next) => {
-  if (!config.traceEnabled || req.path === '/health') return next();
+  if (!config.traceEnabled || skipTrace(req)) return next();
   const started = Date.now();
   let responseBody = null;
   const capture = (chunk) => {
@@ -186,6 +200,14 @@ app.get('/Main', requirePageLogin, (req, res) => {
 app.get('/DataArrival', requirePageLogin, (req, res) => {
   res.sendFile(path.join(__dirname, '..', 'public', 'data-arrival.html'));
 });
+// Halaman Trace Log aktivitas API (hanya level 1 / Full Akses).
+app.get('/TraceLog', requirePageLevel([1]), (req, res) => {
+  res.sendFile(path.join(__dirname, '..', 'public', 'tracelog.html'));
+});
+// Halaman Browser Query SQL (hanya level 1 / Full Akses).
+app.get('/BrowserQuery', requirePageLevel([1]), (req, res) => {
+  res.sendFile(path.join(__dirname, '..', 'public', 'browser-query.html'));
+});
 // Alias lama / halaman data direktori: arahkan ke /DataArrival.
 app.get('/', requirePageLogin, (req, res) => {
   res.redirect(302, '/DataArrival');
@@ -204,13 +226,14 @@ app.get('/api/user', (req, res, next) => {
 });
 // Halaman HTML yang tidak boleh diakses langsung lewat express.static
 // (harus lewat URL ber-login / level di atas).
-const PROTECTED_PAGES = ['main.html', 'container.html', 'user.html', 'container-apk.html', 'data-arrival.html'];
+const PROTECTED_PAGES = ['main.html', 'container.html', 'user.html', 'container-apk.html', 'data-arrival.html', 'tracelog.html', 'browser-query.html'];
+const LEVEL_ONE_PAGES = ['user.html', 'tracelog.html', 'browser-query.html'];
 app.use((req, res, next) => {
   const name = path.basename(req.path);
   if (!PROTECTED_PAGES.includes(name)) return next();
   const session = getSession(req);
   if (!session) return res.redirect(302, `/login?next=${encodeURIComponent(req.originalUrl)}`);
-  if (name === 'user.html' && Number(session.level) !== 1) return res.redirect(302, '/Main');
+  if (LEVEL_ONE_PAGES.includes(name) && Number(session.level) !== 1) return res.redirect(302, '/Main');
   return next();
 });
 // Halaman data (grid Arrival Check + foto).
@@ -631,6 +654,11 @@ app.get('/api/session', (req, res) => {
 // tidak terpengaruh aturan ini.
 app.use('/api', (req, res, next) => {
   const session = getSession(req);
+  // Trace Log dan Browser Query hanya untuk sesi web level 1 (Full Akses).
+  const isAdminToolPath = req.path === '/tracelog' || req.path === '/query';
+  if (isAdminToolPath && (!session || (Number(session.level) || 1) !== 1)) {
+    return res.status(403).json({ ok: false, error: 'Fitur ini hanya untuk level Full Akses' });
+  }
   if (!session) return next();
   const level = Number(session.level) || 1;
   const isUsersPath = req.path === '/users' || req.path.startsWith('/users/')
@@ -1223,6 +1251,86 @@ app.delete('/api/container-apk/:palletNo', async (req, res, next) => {
     return res.json({ ok: true, deleted: true });
   } catch (error) {
     return next(error);
+  }
+});
+
+// --- Trace Log & Browser Query (hanya level 1 / Full Akses) ---
+
+// Daftar jejak aktivitas API (Push/Get dari server), terbaru lebih dulu.
+app.get('/api/tracelog', async (req, res, next) => {
+  try {
+    const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 100, 1), 1000);
+    const offset = Math.max(Number.parseInt(req.query.offset, 10) || 0, 0);
+    const tipe = String(req.query.tipe || '').trim().toUpperCase();
+    const search = String(req.query.q || '').trim();
+    const where = [];
+    const params = [];
+    if (['GET', 'PUSH', 'UPDATE', 'DELETE'].includes(tipe)) {
+      where.push('`Tipe` = ?');
+      params.push(tipe);
+    }
+    if (search) {
+      where.push('`Deskripsi` LIKE ?');
+      params.push(`%${search}%`);
+    }
+    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const [[countRow]] = await pool.query(`SELECT COUNT(*) AS total FROM \`TraceLog\` ${whereSql}`, params);
+    const [rows] = await pool.query(
+      'SELECT `Id`, `Addtime`, `Tipe`, `Deskripsi` FROM `TraceLog` '
+      + `${whereSql} ORDER BY \`Id\` DESC LIMIT ? OFFSET ?`,
+      [...params, limit, offset],
+    );
+    res.json({ ok: true, total: countRow.total, count: rows.length, limit, offset, logs: rows });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Hapus semua data TraceLog (tombol "Hapus Semua" di halaman Trace Log).
+app.delete('/api/tracelog', async (req, res, next) => {
+  try {
+    const [result] = await pool.query('DELETE FROM `TraceLog`');
+    res.json({ ok: true, deleted: result.affectedRows });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Jalankan satu perintah SQL dari Browser Query dan kembalikan hasilnya.
+app.post('/api/query', async (req, res, next) => {
+  const started = Date.now();
+  try {
+    const body = req.body || {};
+    const sql = String(pick(body, 'sql', 'query') ?? '').trim();
+    if (!sql) throw new ValidationError('SQL tidak boleh kosong');
+    if (sql.length > 100000) throw new ValidationError('SQL terlalu panjang');
+    // USE pada koneksi pool akan mengubah database koneksi itu untuk request lain.
+    if (/^use\b/i.test(sql)) {
+      throw new ValidationError('Perintah USE tidak didukung; koneksi sudah memakai database yang dikonfigurasi');
+    }
+    const [result, fields] = await pool.query(sql);
+    const duration = Date.now() - started;
+    if (Array.isArray(result)) {
+      const columns = (fields || []).map((field) => field.name);
+      return res.json({ ok: true, kind: 'rows', columns, rows: result, count: result.length, duration });
+    }
+    return res.json({
+      ok: true,
+      kind: 'ok',
+      affectedRows: result.affectedRows,
+      insertId: result.insertId,
+      info: result.info,
+      duration,
+    });
+  } catch (error) {
+    if (error instanceof ValidationError) return next(error);
+    // Kesalahan SQL ditampilkan apa adanya agar bisa diperbaiki dari halaman.
+    return res.status(400).json({
+      ok: false,
+      error: error.message,
+      code: error.code,
+      duration: Date.now() - started,
+    });
   }
 });
 

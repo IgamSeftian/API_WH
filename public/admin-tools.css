@@ -1,0 +1,68 @@
+/* Style bersama halaman admin tools: Trace Log dan Browser Query. */
+.tool-input {
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+}
+.tool-input:focus {
+  outline: none;
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px rgba(29, 78, 216, .12);
+}
+.tool-input--search { width: min(240px, 60vw); }
+
+.trace-type { display: inline-block; padding: 4px 9px; border-radius: 999px; background: var(--blue-soft); color: var(--blue-dark); font-size: 12px; font-weight: 700; }
+.trace-type--push { background: #dcfce7; color: var(--ok); }
+.trace-type--update { background: #fef3c7; color: #b45309; }
+.trace-type--delete { background: #fee2e2; color: var(--danger); }
+
+.trace-preview { display: block; max-width: 680px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.trace-detail {
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #0f172a;
+  color: #e2e8f0;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 60vh;
+  overflow: auto;
+}
+
+.pager { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 12px; }
+
+.query-editor {
+  width: 100%;
+  min-height: 160px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #0f172a;
+  color: #e2e8f0;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+  tab-size: 2;
+}
+.query-editor:focus {
+  outline: none;
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px rgba(29, 78, 216, .2);
+}
+
+.query-cell { max-width: 480px; white-space: pre-wrap; word-break: break-word; }
+.query-null { color: var(--muted); font-style: italic; }
+
+@media (max-width: 640px) {
+  .trace-preview { max-width: 60vw; }
+  .pager { justify-content: space-between; }
+}

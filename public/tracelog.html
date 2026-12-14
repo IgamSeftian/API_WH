@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Trace Log · ScanWH</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/container.css">
+  <link rel="stylesheet" href="/menu.css">
+  <link rel="stylesheet" href="/admin-tools.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-title">
+      <div class="menu-anchor">
+        <button id="menuToggle" class="menu-toggle" type="button" aria-controls="mainMenu" aria-expanded="false">
+          <span class="menu-icon" aria-hidden="true"><span></span><span></span><span></span></span>
+          Menu
+          <span class="menu-caret" aria-hidden="true">▼</span>
+        </button>
+        <nav id="mainMenu" class="main-menu" hidden aria-label="Menu utama">
+          <a href="/Main">Main Gudang</a>
+          <a href="/MasterContainers">Master Containers</a>
+          <a href="/ContainerApk">Container APK</a>
+          <a href="/DataArrival">Data Arrival Check</a>
+          <div class="menu-group">
+            <button type="button" class="menu-group-toggle" aria-expanded="false" aria-controls="toolsAdminMenu">
+              Tools Admin <span class="menu-group-caret" aria-hidden="true">▾</span>
+            </button>
+            <div id="toolsAdminMenu" class="menu-submenu">
+              <div class="menu-submenu-inner">
+                <a href="/MasterUsers">Master Users</a>
+                <a href="/TraceLog" class="active">Trace Log</a>
+                <a href="/BrowserQuery">Browser Query</a>
+              </div>
+            </div>
+          </div>
+          <hr class="menu-sep">
+          <form method="post" action="/logout">
+            <button type="submit">Logout</button>
+          </form>
+        </nav>
+      </div>
+      <div>
+        <h1>Trace Log</h1>
+        <p class="subtitle">Jejak aktivitas API: Push/Get dari server (khusus Full Akses)</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span id="sessionInfo" class="session-info"></span>
+      <a class="btn back-link" href="/DataArrival">Kembali ke Data</a>
+    </div>
+  </header>
+  <main>
+    <section class="card">
+      <div class="card-head">
+        <h2>Aktivitas Server</h2>
+        <div class="list-tools">
+          <span id="countLabel" class="summary">Memuat…</span>
+          <select id="typeFilter" class="tool-input" aria-label="Filter tipe">
+            <option value="">Semua tipe</option>
+            <option value="GET">GET</option>
+            <option value="PUSH">PUSH</option>
+            <option value="UPDATE">UPDATE</option>
+            <option value="DELETE">DELETE</option>
+          </select>
+          <input id="searchInput" class="tool-input tool-input--search" type="search" placeholder="Cari isi log…" aria-label="Cari isi log">
+          <select id="limitSelect" class="tool-input" aria-label="Jumlah per halaman">
+            <option value="100">100 / halaman</option>
+            <option value="200">200 / halaman</option>
+            <option value="500">500 / halaman</option>
+            <option value="1000">1000 / halaman</option>
+          </select>
+          <button id="refreshButton" class="btn" type="button">Muat Ulang</button>
+          <button id="clearAllButton" class="btn btn--danger" type="button">Hapus Semua</button>
+        </div>
+      </div>
+      <p id="message" class="form-message" role="status" aria-live="polite"></p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr>
+            <th>ID</th>
+            <th>Waktu</th>
+            <th>Tipe</th>
+            <th>Deskripsi</th>
+          </tr></thead>
+          <tbody id="logRows"></tbody>
+        </table>
+        <p id="emptyState" class="empty" hidden>Belum ada log.</p>
+      </div>
+      <div class="pager">
+        <span id="pageLabel" class="summary"></span>
+        <button id="prevButton" class="btn" type="button" disabled>‹ Sebelumnya</button>
+        <button id="nextButton" class="btn" type="button" disabled>Berikutnya ›</button>
+      </div>
+    </section>
+    <section id="detailCard" class="card" hidden>
+      <div class="card-head">
+        <h2 id="detailTitle">Detail Log</h2>
+        <button id="detailClose" class="btn" type="button">Tutup</button>
+      </div>
+      <pre id="detailBody" class="trace-detail"></pre>
+    </section>
+  </main>
+  <script src="/menu.js"></script>
+  <script src="/tracelog.js"></script>
+</body>
+</html>

@@ -31,7 +31,12 @@ API_WH/
 │  ├─ container.css   # style halaman container (dipakai juga halaman user)
 │  ├─ container.js    # CRUD container, detail KG/Qty + gambar
 │  ├─ user.html       # halaman Master User (/api/user)
-│  └─ user.js         # CRUD user + setting password
+│  ├─ user.js         # CRUD user + setting password
+│  ├─ tracelog.html   # halaman Trace Log (/TraceLog, level 1)
+│  ├─ tracelog.js     # filter/paging + detail log
+│  ├─ browser-query.html # halaman Browser Query (/BrowserQuery, level 1)
+│  ├─ browser-query.js   # editor SQL + tampilan hasil
+│  ├─ admin-tools.css    # style bersama Trace Log & Browser Query
 ├─ installer/
 │  ├─ install.bat      # dijalankan di mesin target (dari dalam exe)
 │  ├─ uninstall.bat    # disalin ke folder instalasi
@@ -108,8 +113,10 @@ saat start. Tabel `Container_Active` (lama) **tidak** lagi dibuat otomatis oleh 
 - `Deskripsi` LONGTEXT: method + URL + status + durasi, lalu body mentahan
   yang dikirim APK (JSON disanitasi: field `Password` dijadikan `***`),
   dipotong sesuai `TRACE_MAX_CHARS`.
-- Dicatat oleh middleware untuk semua `/api/*` kecuali `/api/health`;
-  kegagalan menulis log tidak menggagalkan request.
+- Dicatat oleh middleware untuk semua `/api/*` kecuali `/api/health`,
+  `/api/tracelog`, dan `/api/query` (aktivitas halaman Trace Log/Browser Query
+  tidak ikut dicatat); GET `/api/session` dari halaman `/TraceLog` dan
+  `/BrowserQuery` juga tidak dicatat; kegagalan menulis log tidak menggagalkan request.
 
 `Users` — PK (`UserID`) untuk validasi `GET /api/login`
 - `Password` VARCHAR(100) (disimpan apa adanya), `Level` TINYINT DEFAULT 1, `Addtime`, `UpdateTime`
@@ -163,9 +170,14 @@ Jika `API_TOKEN` diisi: header `Authorization: Bearer <token>` atau `x-api-token
 | POST | `/api/users` | Tambah user (`{ UserID, Password }`); 409 bila sudah ada |
 | PUT | `/api/users/:userId` | Ubah `UserID`/`Password` user (404 bila tidak ada, 409 bila bentrok) |
 | DELETE | `/api/users/:userId` | Hapus user |
+| GET | `/api/tracelog` | Data TraceLog untuk halaman Trace Log (sesi web level 1; filter `tipe`, `q`, `limit`, `offset`) |
+| DELETE | `/api/tracelog` | Hapus semua data TraceLog (tombol "Hapus Semua"; sesi web level 1) |
+| POST | `/api/query` | Jalankan satu perintah SQL dari halaman Browser Query (`{ sql }`; sesi web level 1) |
 | GET | `/` | Halaman data (static dari `public/`) |
 | GET | `/api/container` (browser) | Halaman kelola container bila `Accept: text/html` |
 | GET | `/api/user` (browser) | Halaman kelola user bila `Accept: text/html` (JSON dialihkan ke `/api/users`) |
+| GET | `/TraceLog` | Halaman Trace Log (hanya level 1 / Full Akses) |
+| GET | `/BrowserQuery` | Halaman Browser Query (hanya level 1 / Full Akses) |
 
 ### Login operator (`GET /api/login`)
 
@@ -288,7 +300,8 @@ berikut:
   (HttpOnly, 4 jam); logout lewat `POST /logout`. Halaman memakai tabel `Users`
   yang sama dengan login APK. Menu bar di topbar (tombol **Menu**, bisa
   hide/show, tersimpan di localStorage) berisi tautan Main Gudang, Master Containers,
-  Container APK, Master Users, Data Arrival Check, dan Logout.
+  Container APK, Data Arrival Check, sub menu **Tools Admin** (Master Users,
+  Trace Log, Browser Query; hanya untuk level 1), dan Logout.
 - **Main Gudang:** halaman `http://<alamat-server>:8080/Main` (wajib login;
   `/home` dan `/dashboard` dialihkan ke sini). Menampilkan KPI (total container,
   aktif, arrival check selesai/belum, menunggu approval APK, total Berat Awal),
@@ -355,8 +368,18 @@ memuat data.
     di-scroll dengan teks tipe di tengah kolom child-nya; kolom Karung tetap
     (sticky) saat grid digeser kanan/kiri. Panel gambar tampil di kanan grid;
     hanya satu gambar tampil dan membuka gambar lain menutup yang sebelumnya.
-  - Hapus container memakai konfirmasi dua kali dan ikut menghapus foto +
-    optional defect miliknya.
+   - Hapus container memakai konfirmasi dua kali dan ikut menghapus foto +
+     optional defect miliknya.
+- **Halaman Trace Log** (`/TraceLog`, hanya level 1): tabel `TraceLog` terbaru
+  lebih dulu (ID, Waktu, Tipe, Deskripsi), filter tipe GET/PUSH/UPDATE/DELETE,
+  pencarian isi log, pilihan limit 100–1000, paging, dan panel detail saat baris
+  diklik. Tombol **Hapus Semua** (konfirmasi dua kali) menghapus seluruh data
+  TraceLog. Ini fitur **UI web** (tampilan), bukan endpoint untuk APK.
+- **Halaman Browser Query** (`/BrowserQuery`, hanya level 1): editor SQL
+  (Ctrl+Enter menjalankan) dan tabel hasil dinamis untuk SELECT; perintah lain
+  menampilkan jumlah baris terpengaruh; error SQL ditampilkan di halaman. Perintah
+  `USE` ditolak agar database koneksi pool tidak berubah. Ini fitur **UI web**,
+  bukan endpoint untuk APK.
 - Status koneksi DB (health) di kanan atas, refresh tiap 30 detik.
 - Opsional "Muat ulang otomatis tiap 10 detik".
 - UI belum mengirim token. Jika `API_TOKEN` diisi, halaman akan 401 — untuk
@@ -534,4 +557,38 @@ Entri ditandai `[AI]` ditulis oleh asisten AI (opencode). Tanggal format `YYYY-M
   Halaman Master Users hanya untuk level 1; menu User disembunyikan untuk level 2
   dan 5; level 5 hanya boleh GET (POST/PUT/DELETE dari sesi web ditolak 403) dan
   kontrol edit disembunyikan di UI.
+- [AI] 2026-12-14: Halaman `/ContainerApk`: kolom **Sudah ada di DB** ditambahkan
+  (Ya/Tidak berdasarkan keberadaan Container No di tabel `Containers`), kolom
+  **Diperbarui** dihapus; bila sudah ada di DB maka tombol **Approve** tidak
+  ditampilkan dan kolom **Approval** berisi `-`.
+- [AI] 2026-12-14: Halaman admin baru `/TraceLog` dan `/BrowserQuery` (menu hanya
+  tampil untuk level 1 / Full Akses, halaman & endpoint menolak level lain):
+  `GET /api/tracelog` (filter tipe GET/PUSH/UPDATE/DELETE, pencarian isi, limit/offset)
+  menampilkan tabel TraceLog dengan detail per baris, dan `POST /api/query`
+  menjalankan satu perintah SQL dari editor (hasil tabel dinamis, BLOB diringkas,
+  error SQL ditampilkan). Perintah `USE` ditolak agar database koneksi pool tidak berubah.
+- [AI] 2026-12-14: Penegasan: `/TraceLog` dan `/BrowserQuery` adalah fitur **UI web**
+  (tampilan), bukan untuk APK/klien API. `/api/tracelog` dan `/api/query` hanya
+  menerima sesi web level 1 (tanpa sesi level 1 -> 403), menu disembunyikan untuk
+  level lain, dan halaman HTML-nya tidak bisa diakses langsung tanpa level 1.
+- [AI] 2026-12-14: Request ke `/api/tracelog` (halaman Trace Log) dan `/api/query`
+  (halaman Browser Query) tidak lagi dicatat ke tabel `TraceLog`
+  (`TRACE_SKIP_PATHS` di middleware pencatat).
+- [AI] 2026-12-14: Halaman `/TraceLog`: tombol **Hapus Semua** (konfirmasi dua kali)
+  memanggil `DELETE /api/tracelog` untuk menghapus seluruh data TraceLog; GET
+  `/api/session` yang dipanggil halaman `/TraceLog` tidak dicatat ke TraceLog.
+- [AI] 2026-12-14: GET `/api/session` dari halaman `/BrowserQuery` juga tidak
+  dicatat ke TraceLog.
+- [AI] 2026-12-14: `/MasterContainers`: field **User / Operator** pada modal
+  Tambah dan Edit diisi nama user sesi login (`/api/session`) dan dinonaktifkan
+  (`disabled`, tidak bisa diedit).
+- [AI] 2026-12-14: `/BrowserQuery`: card **Hasil** punya tombol **Copy** (aktif
+  bila ada baris hasil) untuk menyalin header + baris sebagai teks tab-separated
+  (CRLF) siap ditempel di Excel; nilai NULL menjadi sel kosong dan BLOB diringkas.
+- [AI] 2026-12-14: `/MasterContainers`: tombol **Muat Ulang** juga memuat ulang
+  card **Detail Container** bila sedang terbuka.
+- [AI] 2026-12-14: Menu bar: Master Users, Trace Log, dan Browser Query dipindah
+  ke sub menu **Tools Admin** yang buka/tutup halus (transisi 0.5 detik) saat
+  kursor hover dan bisa diklik untuk buka/tutup; sub menu disembunyikan untuk
+  level selain 1.
 

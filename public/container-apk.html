@@ -21,8 +21,19 @@
           <a href="/Main">Main Gudang</a>
           <a href="/MasterContainers">Master Containers</a>
           <a href="/ContainerApk" class="active">Container APK</a>
-          <a href="/MasterUsers">Master Users</a>
           <a href="/DataArrival">Data Arrival Check</a>
+          <div class="menu-group">
+            <button type="button" class="menu-group-toggle" aria-expanded="false" aria-controls="toolsAdminMenu">
+              Tools Admin <span class="menu-group-caret" aria-hidden="true">▾</span>
+            </button>
+            <div id="toolsAdminMenu" class="menu-submenu">
+              <div class="menu-submenu-inner">
+                <a href="/MasterUsers">Master Users</a>
+                <a href="/TraceLog">Trace Log</a>
+                <a href="/BrowserQuery">Browser Query</a>
+              </div>
+            </div>
+          </div>
           <hr class="menu-sep">
           <form method="post" action="/logout">
             <button type="submit">Logout</button>
@@ -58,11 +69,11 @@
             <th>Container No</th>
             <th>User APK</th>
             <th>Masuk Container</th>
+            <th>Sudah ada di DB</th>
             <th>Approval</th>
             <th>Disetujui Oleh</th>
             <th>Waktu Disetujui</th>
             <th>Diterima APK</th>
-            <th>Diperbarui</th>
             <th>Aksi</th>
           </tr></thead>
           <tbody id="apkRows"></tbody>

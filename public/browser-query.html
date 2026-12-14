@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Browser Query · ScanWH</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/container.css">
+  <link rel="stylesheet" href="/menu.css">
+  <link rel="stylesheet" href="/admin-tools.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-title">
+      <div class="menu-anchor">
+        <button id="menuToggle" class="menu-toggle" type="button" aria-controls="mainMenu" aria-expanded="false">
+          <span class="menu-icon" aria-hidden="true"><span></span><span></span><span></span></span>
+          Menu
+          <span class="menu-caret" aria-hidden="true">▼</span>
+        </button>
+        <nav id="mainMenu" class="main-menu" hidden aria-label="Menu utama">
+          <a href="/Main">Main Gudang</a>
+          <a href="/MasterContainers">Master Containers</a>
+          <a href="/ContainerApk">Container APK</a>
+          <a href="/DataArrival">Data Arrival Check</a>
+          <div class="menu-group">
+            <button type="button" class="menu-group-toggle" aria-expanded="false" aria-controls="toolsAdminMenu">
+              Tools Admin <span class="menu-group-caret" aria-hidden="true">▾</span>
+            </button>
+            <div id="toolsAdminMenu" class="menu-submenu">
+              <div class="menu-submenu-inner">
+                <a href="/MasterUsers">Master Users</a>
+                <a href="/TraceLog">Trace Log</a>
+                <a href="/BrowserQuery" class="active">Browser Query</a>
+              </div>
+            </div>
+          </div>
+          <hr class="menu-sep">
+          <form method="post" action="/logout">
+            <button type="submit">Logout</button>
+          </form>
+        </nav>
+      </div>
+      <div>
+        <h1>Browser Query</h1>
+        <p class="subtitle">Jalankan perintah SQL langsung ke database (khusus Full Akses)</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span id="sessionInfo" class="session-info"></span>
+      <a class="btn back-link" href="/DataArrival">Kembali ke Data</a>
+    </div>
+  </header>
+  <main>
+    <section class="card">
+      <div class="card-head">
+        <h2>Query SQL</h2>
+        <div class="list-tools">
+          <span class="summary">Ctrl+Enter untuk menjalankan</span>
+          <button id="clearButton" class="btn" type="button">Bersihkan</button>
+          <button id="runButton" class="btn btn--primary" type="button">Jalankan</button>
+        </div>
+      </div>
+      <textarea id="sqlInput" class="query-editor" spellcheck="false" placeholder="SELECT * FROM `Users` LIMIT 10;" aria-label="SQL"></textarea>
+      <p id="message" class="form-message" role="status" aria-live="polite"></p>
+    </section>
+    <section class="card">
+      <div class="card-head">
+        <h2>Hasil</h2>
+        <div class="list-tools">
+          <span id="resultInfo" class="summary"></span>
+          <button id="copyButton" class="btn" type="button" disabled>Copy</button>
+        </div>
+      </div>
+      <div id="resultWrap" class="table-wrap">
+        <p class="empty">Belum ada hasil. Tulis SQL lalu tekan Jalankan.</p>
+      </div>
+    </section>
+  </main>
+  <script src="/menu.js"></script>
+  <script src="/browser-query.js"></script>
+</body>
+</html>

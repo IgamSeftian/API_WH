@@ -21,8 +21,19 @@
           <a href="/Main">Main Gudang</a>
           <a href="/MasterContainers" class="active">Master Containers</a>
           <a href="/ContainerApk">Container APK</a>
-          <a href="/MasterUsers">Master Users</a>
           <a href="/DataArrival">Data Arrival Check</a>
+          <div class="menu-group">
+            <button type="button" class="menu-group-toggle" aria-expanded="false" aria-controls="toolsAdminMenu">
+              Tools Admin <span class="menu-group-caret" aria-hidden="true">▾</span>
+            </button>
+            <div id="toolsAdminMenu" class="menu-submenu">
+              <div class="menu-submenu-inner">
+                <a href="/MasterUsers">Master Users</a>
+                <a href="/TraceLog">Trace Log</a>
+                <a href="/BrowserQuery">Browser Query</a>
+              </div>
+            </div>
+          </div>
           <hr class="menu-sep">
           <form method="post" action="/logout">
             <button type="submit">Logout</button>
@@ -99,7 +110,7 @@
           <input id="containerNo" name="containerNo" type="text" maxlength="11" placeholder="FBIU5663771" autocomplete="off" required>
         </label>
         <label>User / Operator
-          <input id="userId" name="userId" type="text" maxlength="100" placeholder="Nama operator" autocomplete="off" required>
+          <input id="userId" name="userId" type="text" maxlength="100" placeholder="Nama operator" autocomplete="off" disabled>
         </label>
         <div class="actions">
           <button id="saveButton" class="btn btn--primary" type="submit">Tambah</button>

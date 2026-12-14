@@ -69,17 +69,21 @@ function render() {
       <td>${inContainers
         ? '<span class="active-badge">Sudah</span>'
         : '<span class="pending-badge">Belum</span>'}</td>
-      <td>${approved
-        ? '<span class="active-badge">Disetujui</span>'
-        : '<span class="pending-badge">Menunggu</span>'}</td>
+      <td>${inContainers ? 'Ya' : 'Tidak'}</td>
+      <td>${inContainers
+        ? '-'
+        : approved
+          ? '<span class="active-badge">Disetujui</span>'
+          : '<span class="pending-badge">Menunggu</span>'}</td>
       <td>${escapeHtml(item.ApprovedBy || '—')}</td>
       <td>${escapeHtml(item.ApprovedAt || '—')}</td>
       <td>${escapeHtml(item.Addtime || '—')}</td>
-      <td>${escapeHtml(item.UpdateTime || '—')}</td>
       <td><div class="row-actions">
         ${approved
           ? `<button type="button" class="btn" data-action="unapprove" data-id="${id}">Batalkan Approval</button>`
-          : `<button type="button" class="btn btn--primary" data-action="approve" data-id="${id}">Approve</button>`}
+          : inContainers
+            ? ''
+            : `<button type="button" class="btn btn--primary" data-action="approve" data-id="${id}">Approve</button>`}
         <button type="button" class="btn btn--danger" data-action="delete" data-id="${id}">Hapus</button>
       </div></td>
     </tr>`;
