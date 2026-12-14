@@ -1,0 +1,125 @@
+/* Halaman /Main: dashboard gudang. */
+.main-page { gap: 16px; }
+
+.welcome-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 20px 24px;
+  border-radius: 14px;
+  color: #fff;
+  background: linear-gradient(135deg, #1e3a8a 0%, #1d4ed8 60%, #2563eb 100%);
+  box-shadow: 0 10px 26px rgba(30, 58, 138, .25);
+}
+.welcome-card h2 { margin: 0 0 4px; font-size: 20px; }
+.welcome-card .summary { color: #dbeafe; }
+.welcome-tools { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.welcome-tools .auto-refresh { color: #dbeafe; }
+.welcome-tools .btn { background: rgba(255, 255, 255, .14); border-color: rgba(255, 255, 255, .35); color: #fff; }
+.welcome-tools .btn:hover { background: rgba(255, 255, 255, .25); }
+
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 14px;
+}
+.kpi {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 18px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
+}
+.kpi-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  border-radius: 12px;
+  font-weight: 700;
+  font-size: 15px;
+}
+.kpi-icon--blue { background: #dbeafe; color: #1d4ed8; }
+.kpi-icon--green { background: #dcfce7; color: #15803d; }
+.kpi-icon--teal { background: #ccfbf1; color: #0f766e; }
+.kpi-icon--amber { background: #fef3c7; color: #b45309; }
+.kpi-icon--purple { background: #ede9fe; color: #6d28d9; }
+.kpi-icon--slate { background: #e2e8f0; color: #334155; font-size: 13px; }
+.kpi-label { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); }
+.kpi-value { margin: 2px 0; font-size: 24px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
+.kpi-sub { margin: 0; font-size: 11px; color: var(--muted); }
+
+.main-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
+  gap: 16px;
+  align-items: start;
+}
+.main-side { display: flex; flex-direction: column; gap: 16px; }
+@media (max-width: 1000px) {
+  .main-columns { grid-template-columns: 1fr; }
+}
+
+/* Header tabel Status Container rata tengah per kolom. */
+.status-table thead th { text-align: center; }
+.status-table td.center { text-align: center; }
+
+.progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 130px;
+}
+.progress-track {
+  flex: 1;
+  height: 8px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+.progress-fill { height: 100%; border-radius: 999px; background: var(--blue); }
+.progress-fill.is-done { background: var(--ok); }
+.progress-text { font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+.small-link { font-size: 12px; font-weight: 600; color: var(--blue); text-decoration: none; }
+.small-link:hover { text-decoration: underline; }
+
+.plain-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-height: 260px; overflow: auto; }
+.plain-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #f8fafc;
+  font-size: 13px;
+}
+.plain-list .item-main { min-width: 0; }
+.plain-list .item-title { font-weight: 600; }
+.plain-list .item-sub { font-size: 11px; color: var(--muted); }
+
+.quick-links { display: grid; gap: 8px; }
+.quick-link {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  text-decoration: none;
+  color: var(--ink);
+  background: #fff;
+  transition: border-color .15s, background .15s;
+}
+.quick-link:hover { border-color: #bfdbfe; background: var(--blue-soft); }
+.quick-link strong { font-size: 13px; color: var(--blue-dark); }
+.quick-link span { font-size: 12px; color: var(--muted); }

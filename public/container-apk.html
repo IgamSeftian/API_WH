@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Container APK · ScanWH</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/container.css">
+  <link rel="stylesheet" href="/menu.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-title">
+      <div class="menu-anchor">
+        <button id="menuToggle" class="menu-toggle" type="button" aria-controls="mainMenu" aria-expanded="false">
+          <span class="menu-icon" aria-hidden="true"><span></span><span></span><span></span></span>
+          Menu
+          <span class="menu-caret" aria-hidden="true">▼</span>
+        </button>
+        <nav id="mainMenu" class="main-menu" hidden aria-label="Menu utama">
+          <a href="/Main">Main Gudang</a>
+          <a href="/MasterContainers">Master Containers</a>
+          <a href="/ContainerApk" class="active">Container APK</a>
+          <a href="/MasterUsers">Master Users</a>
+          <a href="/DataArrival">Data Arrival Check</a>
+          <hr class="menu-sep">
+          <form method="post" action="/logout">
+            <button type="submit">Logout</button>
+          </form>
+        </nav>
+      </div>
+      <div>
+        <h1>Container APK</h1>
+        <p class="subtitle">Daftar container kiriman APK yang menunggu approval sebelum masuk ke Master Container</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span id="sessionInfo" class="session-info"></span>
+      <a class="btn back-link" href="/DataArrival">Kembali ke Data</a>
+    </div>
+  </header>
+  <main>
+    <section class="card">
+      <div class="card-head">
+        <h2>Daftar Container APK</h2>
+        <div class="list-tools">
+          <span id="countLabel" class="summary">Memuat…</span>
+          <span id="pendingLabel" class="summary"></span>
+          <button id="approveSelected" class="btn btn--primary" type="button" disabled>Approve Terpilih</button>
+          <button id="refreshButton" class="btn" type="button">Muat Ulang</button>
+        </div>
+      </div>
+      <p id="message" class="form-message" role="status" aria-live="polite"></p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr>
+            <th class="center"><input id="checkAll" type="checkbox" aria-label="Pilih semua yang belum disetujui"></th>
+            <th>Container No</th>
+            <th>User APK</th>
+            <th>Masuk Container</th>
+            <th>Approval</th>
+            <th>Disetujui Oleh</th>
+            <th>Waktu Disetujui</th>
+            <th>Diterima APK</th>
+            <th>Diperbarui</th>
+            <th>Aksi</th>
+          </tr></thead>
+          <tbody id="apkRows"></tbody>
+        </table>
+        <p id="emptyState" class="empty" hidden>Belum ada container kiriman APK.</p>
+      </div>
+    </section>
+  </main>
+  <script src="/menu.js"></script>
+  <script src="/container-apk.js"></script>
+</body>
+</html>

@@ -1,0 +1,136 @@
+/* Halaman /DataArrival: grid detail per karung dengan header 2 baris. */
+.select-input {
+  min-width: 240px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--ink);
+  background: #fff;
+}
+.select-input:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px rgba(29, 78, 216, .12); }
+
+.data-arrival-wrap { max-height: 56vh; }
+/* Grid ringkas: muat satu layar tanpa scroll horizontal. */
+.data-table { width: 100%; table-layout: fixed; font-size: 10.5px; }
+.data-table th, .data-table td { padding: 4px 2px; }
+.data-table thead th { white-space: normal; word-break: break-word; line-height: 1.1; font-size: 10px; }
+.data-table tbody td.num { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.data-table thead tr:first-child th { top: 0; z-index: 3; text-align: center; }
+.data-table thead tr:nth-child(2) th { top: var(--data-head-top, 33px); z-index: 2; text-align: center; }
+/* Kolom NO/No.Sack beku (kiri) dan tidak tertiban header lain saat digeser. */
+.data-table thead th.sticky-col {
+  position: sticky;
+  left: 0;
+  top: 0;
+  z-index: 6;
+  width: 42px;
+  background: var(--blue-soft);
+  box-shadow: 1px 0 0 var(--line);
+  vertical-align: middle;
+}
+.data-table thead th.sticky-col .sub-label { font-weight: 500; font-size: 9.5px; }
+.data-table tbody td:first-child { position: sticky; left: 0; z-index: 1; background: var(--card); box-shadow: 1px 0 0 var(--line); font-variant-numeric: tabular-nums; }
+.data-table tbody tr:hover td:first-child { background: #f8fafc; }
+.data-table th.type-col { border-left: 1px solid var(--line); }
+.data-table td.type-col { border-left: 1px solid var(--line); }
+.data-table th.opt-col, .data-table td.opt-col { background-image: linear-gradient(rgba(109, 40, 217, .05), rgba(109, 40, 217, .05)); }
+.data-table th.total-col, .data-table td.total-col { background-color: #f0f7ff; font-weight: 600; }
+.data-table td.num { text-align: right; }
+
+/* Ringkasan Container: header sama dengan grid, baris TOTAL/AVERAGE/PERCENT. */
+.totals-wrap { margin-top: 14px; max-height: none; overflow-x: auto; }
+.totals-table tbody td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.totals-table tbody td.summary-label { font-weight: 700; color: var(--blue-dark); font-size: 10.5px; white-space: normal; line-height: 1.1; }
+.totals-table tbody tr:nth-child(1) td { background-color: #f8fafc; }
+.totals-table tbody tr:nth-child(2) td { background-color: #f0fdf4; }
+.totals-table tbody tr:nth-child(3) td { background-color: #fffbeb; }
+
+/* Label rata-rata dari nilai TOTAL, di atas header grid. */
+.average-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0 0 10px;
+}
+.average-bar[hidden] { display: none; }
+.avg-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 7px 12px;
+  border: 1px solid #ddd6fe;
+  border-radius: 999px;
+  background: #f5f3ff;
+  color: #4c1d95;
+  font-size: 12px;
+  font-weight: 600;
+}
+.avg-item strong { font-size: 14px; font-variant-numeric: tabular-nums; }
+
+/* Tombol report di bawah filter (Report Berat Awal di bawah Report Arrival Check). */
+.report-tools { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 14px; }
+
+/* Report Arrival Check / Berat Awal. */
+.report-card { margin-top: 4px; }
+.report-body { overflow: auto; background: #f1f5f9; padding: 12px; border-radius: 10px; }
+.report-row { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+.report-sheet {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 14px;
+  background: #fff;
+  border: 1px solid #334155;
+  border-radius: 4px;
+  color: #0f172a;
+}
+.report-sheet--small { flex: 1 1 30%; min-width: 260px; }
+/* Lembar ukuran A4 (portrait) untuk Report Berat Awal. */
+.report-sheet--a4 { width: 210mm; max-width: 100%; min-height: 297mm; margin: 0 auto; display: flex; flex-direction: column; }
+.report-sheet--a4 > .report-title { font-size: 17px; margin-bottom: 4px; }
+.report-sheet--a4 > .report-date { text-align: center; font-size: 12px; margin-bottom: 12px; }
+/* 3 form Berat Awal dalam satu lembar, tabel dibuat memanjang mengisi kertas. */
+.report-sheet .report-row { flex-wrap: nowrap; flex: 1 1 auto; align-items: stretch; }
+.report-form { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.report-form .report-meta { flex-direction: column; gap: 2px; font-size: 11px; }
+.report-form .report-table { font-size: 11px; flex: 1 1 auto; height: 100%; }
+.report-form .report-table th, .report-form .report-table td { padding: 2px 3px; }
+.report-form .report-table tbody tr { height: 30px; }
+.report-form .report-table td.report-kg { text-align: center; font-size: 14px; font-weight: 600; }
+.report-title { margin: 0 0 8px; text-align: center; font-size: 15px; letter-spacing: 1px; }
+.report-meta { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 12px; margin-bottom: 8px; }
+.report-table { width: 100%; border-collapse: collapse; font-size: 10.5px; white-space: normal; }
+.report-table th, .report-table td { border: 1px solid #334155; padding: 2px 4px; text-align: center; height: 18px; }
+.report-table th { background: #e2e8f0; font-weight: 700; }
+.report-table td { text-align: right; font-variant-numeric: tabular-nums; }
+.report-table td.report-no, .report-table th.report-no { text-align: center; width: 26px; }
+/* Baris terakhir (No 20) tetap punya garis bawah; styles.css global menghapusnya. */
+.report-table tbody tr:last-child td { border-bottom: 1px solid #334155; }
+.report-footer { margin-top: 10px; font-size: 12px; display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+.report-checkby { display: flex; flex-direction: column; gap: 2px; }
+.report-checkby .checkby-name { margin-left: 62px; }
+.report-barcode-box { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 5px 8px; border: 1px solid #334155; border-radius: 3px; max-width: 260px; }
+.report-qr { display: block; width: 120px; height: 120px; }
+.report-barcode-caption { font-size: 8px; letter-spacing: .6px; text-align: center; word-break: break-all; }
+.dotted { display: inline-block; min-width: 110px; border-bottom: 1px dotted #334155; }
+.three-selects { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; }
+.three-selects label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.three-selects .select-input { min-width: 200px; }
+
+/* Cetak: hanya report yang tampil (tanpa positioning absolute agar header tabel ikut tercetak). */
+@media print {
+  body { background: #fff; }
+  .topbar, .modal { display: none !important; }
+  main { display: block; max-width: none; margin: 0; padding: 0; }
+  main > .card:not(#reportCard) { display: none !important; }
+  #reportCard { margin: 0; padding: 0; border: none; box-shadow: none; background: #fff; }
+  #reportCard .card-head { display: none; }
+  #reportBody { overflow: visible; background: #fff; padding: 0; }
+  .report-row { flex-wrap: nowrap; }
+  .report-sheet { page-break-inside: avoid; }
+  .report-sheet--a4 { width: auto; min-height: 277mm; margin: 0; }
+  .report-table { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .report-table thead { display: table-header-group; }
+  .report-table th { position: static; background: #e2e8f0 !important; }
+}

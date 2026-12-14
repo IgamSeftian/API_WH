@@ -29,6 +29,11 @@ services:
       PALLET_LIST_COLUMN: ${PALLET_LIST_COLUMN:-ContainerNo}
       PHOTO_MAX_BYTES: ${PHOTO_MAX_BYTES:-8388608}
       BODY_LIMIT: ${BODY_LIMIT:-40mb}
+      # Akun awal tabel Users (hanya saat tabel kosong). Wajib diisi agar tidak memakai default.
+      DEFAULT_LOGIN_USER: ${DEFAULT_LOGIN_USER:?DEFAULT_LOGIN_USER wajib diisi di .env}
+      DEFAULT_LOGIN_PASSWORD: ${DEFAULT_LOGIN_PASSWORD:?DEFAULT_LOGIN_PASSWORD wajib diisi di .env}
+      TRACE_LOG: ${TRACE_LOG:-1}
+      TRACE_MAX_CHARS: ${TRACE_MAX_CHARS:-20000}
     ports:
       - "127.0.0.1:${API_PUBLISH_PORT:-18080}:8080"
     depends_on:

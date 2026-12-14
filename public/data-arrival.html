@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Data Arrival Check · ScanWH</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/container.css">
+  <link rel="stylesheet" href="/menu.css">
+  <link rel="stylesheet" href="/data-arrival.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-title">
+      <div class="menu-anchor">
+        <button id="menuToggle" class="menu-toggle" type="button" aria-controls="mainMenu" aria-expanded="false">
+          <span class="menu-icon" aria-hidden="true"><span></span><span></span><span></span></span>
+          Menu
+          <span class="menu-caret" aria-hidden="true">▼</span>
+        </button>
+        <nav id="mainMenu" class="main-menu" hidden aria-label="Menu utama">
+          <a href="/Main">Main Gudang</a>
+          <a href="/MasterContainers">Master Containers</a>
+          <a href="/ContainerApk">Container APK</a>
+          <a href="/MasterUsers">Master Users</a>
+          <a href="/DataArrival" class="active">Data Arrival Check</a>
+          <hr class="menu-sep">
+          <form method="post" action="/logout">
+            <button type="submit">Logout</button>
+          </form>
+        </nav>
+      </div>
+      <div>
+        <h1>Data Arrival Check</h1>
+        <p class="subtitle">Detail per karung: Standard, defect, optional, dan total</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span id="sessionInfo" class="session-info"></span>
+    </div>
+  </header>
+
+  <main>
+    <section class="card">
+      <div class="card-head">
+        <h2>Pilih Container</h2>
+        <div class="list-tools">
+          <span id="countLabel" class="summary">Memuat…</span>
+          <button id="exportButton" class="btn btn--primary" type="button" disabled>Export Excel</button>
+          <button id="copyButton" class="btn" type="button" disabled>Copy</button>
+        </div>
+      </div>
+      <div class="filters">
+        <label>
+          No Container
+          <select id="containerSelect" class="select-input">
+            <option value="">Memuat container…</option>
+          </select>
+        </label>
+        <div class="actions">
+          <button id="showButton" class="btn btn--primary" type="button">Tampilkan</button>
+          <button id="refreshButton" class="btn" type="button">Muat Ulang</button>
+        </div>
+      </div>
+      <div class="report-tools">
+        <button id="reportArrivalButton" class="btn" type="button" disabled>Report Arrival Check</button>
+        <button id="reportBeratAwalButton" class="btn" type="button" disabled>Report Berat Awal</button>
+      </div>
+      <p id="message" class="form-message" role="status" aria-live="polite"></p>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2 id="gridTitle">Data Arrival</h2>
+        <span id="gridSummary" class="summary"></span>
+      </div>
+      <div id="averageBar" class="average-bar" hidden>
+        <span class="avg-item">Total Tuber Per Kg <strong id="avgTuberPerKg">0,00</strong></span>
+      </div>
+      <div class="table-wrap data-arrival-wrap">
+        <table id="dataTable" class="data-table">
+          <thead id="tableHead"></thead>
+          <tbody id="tableBody"></tbody>
+        </table>
+        <p id="emptyState" class="empty">Pilih container untuk menampilkan data.</p>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Ringkasan Container</h2>
+        <span class="summary">Total, Average, dan Percent per kolom</span>
+      </div>
+      <div class="table-wrap totals-wrap" id="totalsWrap">
+        <table id="summaryTable" class="data-table totals-table">
+          <thead id="summaryHead"></thead>
+          <tbody id="summaryBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card report-card" id="reportCard" hidden>
+      <div class="card-head">
+        <h2 id="reportTitle">Report</h2>
+        <div class="list-tools">
+          <button id="printReportButton" class="btn btn--primary" type="button">Print / PDF</button>
+          <button id="downloadReportButton" class="btn" type="button">Download HTML</button>
+          <button id="closeReportButton" class="btn" type="button">Tutup</button>
+        </div>
+      </div>
+      <div id="reportBody" class="report-body"></div>
+    </section>
+  </main>
+
+  <div id="beratAwalModal" class="modal" hidden>
+    <div class="modal-content card">
+      <div class="card-head">
+        <h2>Report Berat Awal</h2>
+        <button id="beratAwalClose" class="btn" type="button" aria-label="Tutup">&times;</button>
+      </div>
+      <p class="summary">Pilih 1-3 No Container (tidak boleh sama). Report hanya menampilkan kolom KG (Berat Awal).</p>
+      <div class="three-selects">
+        <label>Container 1
+          <select id="beratAwal1" class="select-input"></select>
+        </label>
+        <label>Container 2
+          <select id="beratAwal2" class="select-input"></select>
+        </label>
+        <label>Container 3
+          <select id="beratAwal3" class="select-input"></select>
+        </label>
+      </div>
+      <p id="beratAwalMessage" class="form-message" role="status" aria-live="polite"></p>
+      <div class="actions">
+        <button id="beratAwalShow" class="btn btn--primary" type="button">Tampilkan Report</button>
+        <button id="beratAwalCancel" class="btn" type="button">Batal</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/menu.js"></script>
+  <script src="/vendor/qrcode.js"></script>
+  <script src="/data-arrival.js"></script>
+</body>
+</html>

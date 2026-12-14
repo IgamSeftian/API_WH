@@ -52,4 +52,10 @@ module.exports = {
     connectRetries: Number(env.DB_CONNECT_RETRIES || 10),
     connectRetryDelayMs: Number(env.DB_CONNECT_RETRY_DELAY_MS || 3000),
   },
+  // Akun default di tabel Users, hanya diisi saat tabel masih kosong.
+  defaultLoginUser: (env.DEFAULT_LOGIN_USER || 'igam').trim(),
+  defaultLoginPassword: env.DEFAULT_LOGIN_PASSWORD || '123',
+  // Pencatatan TraceLog: bisa dimatikan dan dibatasi panjang Deskripsi.
+  traceEnabled: !['0', 'false', 'off'].includes(String(env.TRACE_LOG || '1').trim().toLowerCase()),
+  traceMaxChars: Number(env.TRACE_MAX_CHARS || 20000),
 };
