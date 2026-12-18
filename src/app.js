@@ -4,6 +4,11 @@ const express = require('express');
 const cors = require('cors');
 const config = require('./config');
 const { pool } = require('./db');
+const {
+  normalizeWhatsAppNo, parseWhatsAppList, whatsAppConfigured, sendWhatsAppText, sendFonnteText,
+} = require('./whatsapp');
+const { createReportPdf, createPhotosZip } = require('./download');
+const { decryptPayload, decodeXorPayload } = require('./linkcrypt');
 
 const app = express();
 
@@ -115,13 +120,13 @@ function sanitizeTraceBody(text) {
 // termasuk body mentahan yang dikirim dan data yang dikembalikan (response).
 // Health, Trace Log, dan Browser Query dilewati agar log tidak penuh oleh
 // aktivitas halaman admin itu sendiri.
-const TRACE_SKIP_PATHS = ['/health', '/tracelog', '/query'];
+const TRACE_SKIP_PATHS = ['/health', '/tracelog', '/query', '/settings'];
 function skipTrace(req) {
   if (TRACE_SKIP_PATHS.includes(req.path)) return true;
   // GET /api/session (cek sesi menu bar) dari halaman Trace Log/Browser Query tidak dicatat.
   if (req.method === 'GET' && req.path === '/session') {
     try {
-      return ['/TraceLog', '/BrowserQuery'].includes(new URL(req.get('referer') || '').pathname);
+      return ['/TraceLog', '/BrowserQuery', '/Control'].includes(new URL(req.get('referer') || '').pathname);
     } catch {
       return false;
     }
@@ -208,6 +213,10 @@ app.get('/TraceLog', requirePageLevel([1]), (req, res) => {
 app.get('/BrowserQuery', requirePageLevel([1]), (req, res) => {
   res.sendFile(path.join(__dirname, '..', 'public', 'browser-query.html'));
 });
+// Halaman Control: nomor notifikasi WhatsApp & validasi versi ScanWH (hanya level 1).
+app.get('/Control', requirePageLevel([1]), (req, res) => {
+  res.sendFile(path.join(__dirname, '..', 'public', 'control.html'));
+});
 // Alias lama / halaman data direktori: arahkan ke /DataArrival.
 app.get('/', requirePageLogin, (req, res) => {
   res.redirect(302, '/DataArrival');
@@ -226,8 +235,8 @@ app.get('/api/user', (req, res, next) => {
 });
 // Halaman HTML yang tidak boleh diakses langsung lewat express.static
 // (harus lewat URL ber-login / level di atas).
-const PROTECTED_PAGES = ['main.html', 'container.html', 'user.html', 'container-apk.html', 'data-arrival.html', 'tracelog.html', 'browser-query.html'];
-const LEVEL_ONE_PAGES = ['user.html', 'tracelog.html', 'browser-query.html'];
+const PROTECTED_PAGES = ['main.html', 'container.html', 'user.html', 'container-apk.html', 'data-arrival.html', 'tracelog.html', 'browser-query.html', 'control.html'];
+const LEVEL_ONE_PAGES = ['user.html', 'tracelog.html', 'browser-query.html', 'control.html'];
 app.use((req, res, next) => {
   const name = path.basename(req.path);
   if (!PROTECTED_PAGES.includes(name)) return next();
@@ -529,6 +538,40 @@ async function syncContainersArrivalCheck(palletNos) {
   return result.affectedRows;
 }
 
+// Kirim notifikasi WhatsApp untuk Arrival Check yang baru dimulai (karung
+// pertama) atau selesai (20/20). Memakai token Fonnte dari /Control bila ada;
+// jika tidak, fallback ke WhatsApp Cloud API (Meta) bila dikonfigurasi.
+// Dijalankan tanpa menunggu respons APK; kegagalan hanya dicatat di console.
+async function sendArrivalNotifications({ started, finished }) {
+  if (started.length === 0 && finished.length === 0) return;
+  try {
+    const settings = await getSettings(['WaNotifMulai', 'WaNotifSelesai', 'FonnteToken']);
+    const fonnteToken = String(settings.FonnteToken || '').trim();
+    if (!fonnteToken && !whatsAppConfigured()) return;
+    const numbersMulai = parseWhatsAppList(settings.WaNotifMulai);
+    const numbersSelesai = parseWhatsAppList(settings.WaNotifSelesai);
+    const sendOne = async (number, text) => {
+      try {
+        if (fonnteToken) await sendFonnteText(fonnteToken, number, text);
+        else await sendWhatsAppText(number, text);
+      } catch (error) {
+        console.error('[ScanWH API] Gagal kirim WhatsApp:', error.message);
+      }
+    };
+    for (const palletNo of started) {
+      const text = `ContainerNo ${palletNo} Telah memulai Arrival Check`;
+      for (const number of numbersMulai) await sendOne(number, text);
+    }
+    for (const palletNo of finished) {
+      const text = `ContainerNo ${palletNo} Telah Selesai Arrival Check, `
+        + 'anda dapat melihat detail pada https://apiwh.saprodi.click/Main';
+      for (const number of numbersSelesai) await sendOne(number, text);
+    }
+  } catch (error) {
+    console.error('[ScanWH API] Gagal memproses notifikasi WhatsApp:', error.message);
+  }
+}
+
 function auth(req, res, next) {
   if (!config.apiToken) return next();
   const header = req.get('authorization') || '';
@@ -559,12 +602,28 @@ app.get('/api/health', async (req, res) => {
 });
 
 // Login operator: publik seperti /api/health agar bisa dipakai sebelum sesi ada.
-// APK mengirim GET dengan body JSON { UserID, Password }.
+// APK mengirim GET dengan body JSON { UserID, Password, Version }.
+function stripBuildSuffix(version) {
+  return String(version || '').split('+')[0].trim();
+}
+
+// Versi APK yang boleh login (App_Settings.LoginVersionAllowed): kosong = semua
+// versi boleh; selain itu cocokkan versi penuh, atau tanpa akhiran build.
+function isLoginVersionAllowed(sentVersion, allowedVersion) {
+  const allowed = String(allowedVersion || '').trim();
+  if (!allowed) return true;
+  const sent = String(sentVersion || '').trim();
+  if (!sent) return false;
+  if (sent === allowed) return true;
+  return stripBuildSuffix(sent) === stripBuildSuffix(allowed);
+}
+
 app.get('/api/login', async (req, res, next) => {
   try {
     const body = req.body || {};
     const userId = String(pick(body, 'UserID', 'userId', 'Username', 'username') ?? '').trim();
     const password = String(pick(body, 'Password', 'password') ?? '');
+    const appVersion = String(pick(body, 'Version', 'version', 'AppVersion', 'appVersion') ?? '').trim();
     if (!userId || !password) {
       return res.status(400).json({ status: 'Gagal', Msg: 'UserID dan Password wajib diisi' });
     }
@@ -578,8 +637,23 @@ app.get('/api/login', async (req, res, next) => {
     if (String(rows[0].Password) !== password) {
       return res.json({ status: 'Gagal', Msg: 'Password Salah' });
     }
+    // Versi APK harus disetujui di halaman /Control (kosong = semua versi boleh).
+    const { LoginVersionAllowed } = await getSettings(['LoginVersionAllowed']);
+    if (!isLoginVersionAllowed(appVersion, LoginVersionAllowed)) {
+      return res.json({
+        status: 'Gagal',
+        VersionAllowed: false,
+        Msg: 'Program anda belum Update,, tidak bisa login',
+      });
+    }
     const level = Number(rows[0].Level) || 1;
-    return res.json({ status: 'Sukses', Msg: 'Login berhasil', Level: level, LevelName: levelLabel(level) });
+    return res.json({
+      status: 'Sukses',
+      Msg: 'Login berhasil',
+      VersionAllowed: true,
+      Level: level,
+      LevelName: levelLabel(level),
+    });
   } catch (error) {
     return next(error);
   }
@@ -654,8 +728,8 @@ app.get('/api/session', (req, res) => {
 // tidak terpengaruh aturan ini.
 app.use('/api', (req, res, next) => {
   const session = getSession(req);
-  // Trace Log dan Browser Query hanya untuk sesi web level 1 (Full Akses).
-  const isAdminToolPath = req.path === '/tracelog' || req.path === '/query';
+  // Trace Log, Browser Query, dan Control hanya untuk sesi web level 1 (Full Akses).
+  const isAdminToolPath = req.path === '/tracelog' || req.path === '/query' || req.path === '/settings';
   if (isAdminToolPath && (!session || (Number(session.level) || 1) !== 1)) {
     return res.status(403).json({ ok: false, error: 'Fitur ini hanya untuk level Full Akses' });
   }
@@ -680,9 +754,116 @@ app.get('/api/apk-sync-notes', (req, res, next) => {
   });
 });
 
+// --- Pengaturan aplikasi (App_Settings) ---
+// Dipakai halaman /Control: nomor notifikasi WhatsApp dan versi ScanWH wajib.
+const SETTING_NAMES = ['WaNotifMulai', 'WaNotifSelesai', 'ScanWhVersion', 'LoginVersionAllowed', 'FonnteToken'];
+
+async function getSettings(names = SETTING_NAMES) {
+  const placeholders = names.map(() => '?').join(', ');
+  const [rows] = await pool.query(
+    `SELECT \`Name\`, \`Value\` FROM \`App_Settings\` WHERE \`Name\` IN (${placeholders})`,
+    names,
+  );
+  const result = Object.fromEntries(names.map((name) => [name, '']));
+  for (const row of rows) result[row.Name] = row.Value ?? '';
+  return result;
+}
+
+async function saveSetting(name, value, userId) {
+  await pool.query(
+    'INSERT INTO `App_Settings` (`Name`, `Value`, `UserID`) VALUES (?, ?, ?) '
+    + 'ON DUPLICATE KEY UPDATE `Value` = VALUES(`Value`), `UserID` = VALUES(`UserID`)',
+    [name, value, userId],
+  );
+}
+
+function validateWaNumberList(value, label) {
+  const text = String(value ?? '').trim();
+  if (!text) return '';
+  const parts = text.split(/[,;]+/).map((item) => item.trim()).filter(Boolean);
+  const numbers = parseWhatsAppList(text);
+  if (numbers.length !== parts.length) {
+    throw new ValidationError(`${label} berisi nomor yang tidak valid: ${text}`);
+  }
+  return numbers.join(', ');
+}
+
+function validateScanWhVersion(value) {
+  const text = String(value ?? '').trim();
+  if (!text) return '';
+  if (text.length > 32 || !/^[0-9A-Za-z._+-]+$/.test(text)) {
+    throw new ValidationError('Versi ScanWH tidak valid (maks 32 karakter: huruf, angka, titik, _ + -)');
+  }
+  return text;
+}
+
+// Versi APK dikirim di header X-ScanWH-Version atau field body AppVersion/Version.
+function requestAppVersion(req) {
+  const header = String(req.get('x-scanwh-version') || '').trim();
+  if (header) return header;
+  const body = req.body || {};
+  return String(pick(body, 'AppVersion', 'appVersion', 'Version', 'version') ?? '').trim();
+}
+
+// Tolak save/push bila versi APK tidak sama dengan versi wajib (bila diatur di /Control).
+async function assertScanWhVersion(req) {
+  const { ScanWhVersion } = await getSettings(['ScanWhVersion']);
+  const required = String(ScanWhVersion || '').trim();
+  if (!required) return;
+  const sent = requestAppVersion(req);
+  if (sent !== required) {
+    throw new ValidationError(
+      `Versi ScanWH tidak sesuai (versi APK: ${sent || 'tidak dikirim'}, wajib: ${required}). `
+      + 'Perbarui aplikasi ScanWH lalu coba lagi.',
+    );
+  }
+}
+
+app.get('/api/settings', async (req, res, next) => {
+  try {
+    const settings = await getSettings();
+    res.json({ ok: true, settings, waConfigured: whatsAppConfigured() });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.put('/api/settings', async (req, res, next) => {
+  try {
+    const session = getSession(req);
+    const body = req.body || {};
+    const current = await getSettings();
+    const values = {
+      WaNotifMulai: validateWaNumberList(
+        pick(body, 'WaNotifMulai', 'waNotifMulai') ?? current.WaNotifMulai,
+        'Nomor WhatsApp notifikasi Mulai',
+      ),
+      WaNotifSelesai: validateWaNumberList(
+        pick(body, 'WaNotifSelesai', 'waNotifSelesai') ?? current.WaNotifSelesai,
+        'Nomor WhatsApp notifikasi Selesai',
+      ),
+      ScanWhVersion: validateScanWhVersion(
+        pick(body, 'ScanWhVersion', 'scanWhVersion', 'Version', 'version') ?? current.ScanWhVersion
+      ),
+      LoginVersionAllowed: validateScanWhVersion(
+        pick(body, 'LoginVersionAllowed', 'loginVersionAllowed') ?? current.LoginVersionAllowed
+      ),
+      FonnteToken: validateFonnteToken(
+        pick(body, 'FonnteToken', 'fonnteToken') ?? current.FonnteToken
+      ),
+    };    for (const [name, value] of Object.entries(values)) {
+      await saveSetting(name, value, session ? session.userId : null);
+    }
+    res.json({ ok: true, settings: values, waConfigured: whatsAppConfigured() });
+  } catch (error) {
+    next(error);
+  }
+});
+
 // Upsert satu/banyak record Arrival Check (payload sama dengan ekspor JSON ScanWH).
 app.post('/api/arrival-checks', async (req, res, next) => {
   try {
+    await assertScanWhVersion(req);
     const body = req.body || {};
     const fallbackUserId = body.UserID ?? body.userId;
     const input = Array.isArray(body) ? body : body.records;
@@ -692,10 +873,36 @@ app.post('/api/arrival-checks', async (req, res, next) => {
     }
     const records = list.map((item) => normalizeRecord(item, fallbackUserId));
     const optionalDefects = list.flatMap((item, index) => normalizeOptionalDefects(item, records[index]));
+    const pallets = [...new Set(records.map((record) => record.PalletNo))];
+    const placeholders = pallets.map(() => '?').join(', ');
+    // Status sebelum simpan: jumlah karung & IsArrivalCheck, untuk notifikasi
+    // Mulai (karung pertama) dan Selesai (IsArrivalCheck 0 -> 1).
+    const [sackRows] = await pool.query(
+      'SELECT `PalletNo`, COUNT(DISTINCT `SackNo`) AS `Sacks` FROM `Arrival_Check_Tmp` '
+      + `WHERE \`PalletNo\` IN (${placeholders}) GROUP BY \`PalletNo\``,
+      pallets,
+    );
+    const sacksBefore = new Map(sackRows.map((row) => [row.PalletNo, Number(row.Sacks) || 0]));
+    const [containersBefore] = await pool.query(
+      `SELECT \`ContainerNo\`, \`IsArrivalCheck\` FROM \`Containers\` WHERE \`ContainerNo\` IN (${placeholders})`,
+      pallets,
+    );
+    const arrivalBefore = new Map(
+      containersBefore.map((row) => [row.ContainerNo, Number(row.IsArrivalCheck) || 0]),
+    );
     const affected = await upsertRecords(records);
     const optionalAffected = await upsertOptionalDefects(optionalDefects);
     // Hitung ulang IsArrivalCheck: 1 hanya jika semua 20 karung sudah diisi Standard.
-    await syncContainersArrivalCheck(records.map((record) => record.PalletNo));
+    await syncContainersArrivalCheck(pallets);
+    const [containersAfter] = await pool.query(
+      `SELECT \`ContainerNo\`, \`IsArrivalCheck\` FROM \`Containers\` WHERE \`ContainerNo\` IN (${placeholders})`,
+      pallets,
+    );
+    const started = pallets.filter((palletNo) => (sacksBefore.get(palletNo) || 0) === 0);
+    const finished = containersAfter
+      .filter((row) => Number(row.IsArrivalCheck) === 1 && (arrivalBefore.get(row.ContainerNo) || 0) === 0)
+      .map((row) => row.ContainerNo);
+    sendArrivalNotifications({ started, finished });
     res.json({
       ok: true,
       count: records.length,
@@ -710,6 +917,7 @@ app.post('/api/arrival-checks', async (req, res, next) => {
 
 app.post('/api/arrival-checks/photos', async (req, res, next) => {
   try {
+    await assertScanWhVersion(req);
     const body = req.body || {};
     const fallbackUserId = body.UserID ?? body.userId;
     const list = Array.isArray(body) ? body : body.photos;
@@ -796,6 +1004,98 @@ app.get('/api/arrival-checks/:palletNo/:sackNo/photos', async (req, res, next) =
       [palletNo, sackNo],
     );
     return res.json({ ok: true, count: rows.length, photos: rows });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// Nilai parameter QR dari APK (ContainerNo/Type) adalah XOR dengan salt lalu
+// Base64 URL-safe. Nilai biasa tetap diterima: hasil decode dipakai hanya bila
+// bentuknya valid untuk field tersebut.
+function decodeQrValue(value, isValid) {
+  const text = String(value ?? '').trim();
+  if (!text) return text;
+  try {
+    const decoded = decodeXorPayload(text, config.downloadSalt).trim();
+    if (isValid(decoded)) return decoded;
+  } catch {
+    // Bukan nilai QR terenkripsi; pakai nilai asli.
+  }
+  return text;
+}
+
+function decodeDownloadQuery(query) {
+  const result = { ...query };
+  for (const key of ['ContainerNo', 'containerNo', 'PalletNo', 'palletNo']) {
+    if (result[key] !== undefined) {
+      result[key] = decodeQrValue(result[key], (v) => /^[A-Za-z0-9]{1,11}$/.test(v));
+    }
+  }
+  for (const key of ['Type', 'type']) {
+    if (result[key] !== undefined) {
+      result[key] = decodeQrValue(result[key], (v) => ['foto', 'report'].includes(v.toLowerCase()));
+    }
+  }
+  return result;
+}
+
+// Unduh data satu container sebagai file:
+// - Type "Report": PDF Report Arrival Check + Report Berat Awal.
+// - Type "Foto": ZIP semua foto container (sama dengan tombol Download di /MasterContainers).
+// Body JSON (GET) atau query: { UserID, ContainerNo, Type }.
+// Parameter q berisi "ContainerNo=...&Type=..." terenkripsi (lihat tools/encrypt-link.js).
+app.get('/api/Download', async (req, res, next) => {
+  try {
+    const body = req.body || {};
+    let source = { ...decodeDownloadQuery(req.query), ...body };
+    const encrypted = pick(source, 'q', 'Q', 'data');
+    if (encrypted !== undefined) {
+      let decrypted;
+      try {
+        decrypted = decryptPayload(String(encrypted), config.downloadSalt);
+      } catch {
+        throw new ValidationError('Parameter q tidak bisa didekripsi (salt/format salah)');
+      }
+      // Isi terenkripsi dipakai sebagai nilai awal; parameter eksplisit menang.
+      source = { ...Object.fromEntries(new URLSearchParams(decrypted)), ...source };
+    }
+    let containerNo;
+    let type;
+    try {
+      containerNo = validatePalletNo(pick(source, 'ContainerNo', 'containerNo', 'PalletNo', 'palletNo'));
+      type = String(pick(source, 'Type', 'type') ?? '').trim().toLowerCase();
+    } catch {
+      throw new ValidationError('Parameter tidak valid');
+    }
+    if (!['report', 'foto'].includes(type)) {
+      throw new ValidationError('Parameter tidak valid');
+    }
+    if (type === 'report') {
+      const [records] = await pool.query(
+        'SELECT * FROM `Arrival_Check_Tmp` WHERE `PalletNo` = ? ORDER BY `SackNo`',
+        [containerNo],
+      );
+      if (records.length === 0) {
+        return res.status(404).json({ ok: false, error: 'Record tidak ditemukan' });
+      }
+      const withDefects = await attachOptionalDefects(records);
+      const pdf = await createReportPdf({ containerNo, records: withDefects });
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${containerNo}_Report.pdf"`);
+      return res.send(pdf);
+    }
+    const [photos] = await pool.query(
+      'SELECT `SackNo`, `Type`, `Mime`, `Base64` FROM `Arrival_Check_Photos` '
+      + 'WHERE `PalletNo` = ? ORDER BY `SackNo`, `Type`',
+      [containerNo],
+    );
+    if (photos.length === 0) {
+      return res.status(404).json({ ok: false, error: 'Record tidak ditemukan' });
+    }
+    const zip = createPhotosZip(containerNo, photos);
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${containerNo}_Foto.zip"`);
+    return res.send(zip);
   } catch (error) {
     return next(error);
   }
@@ -1001,11 +1301,30 @@ function validateLevel(value, fallback = 1) {
   return level;
 }
 
+// Nomor WhatsApp user (opsional), disimpan ternormalisasi (mis. 628123456789).
+function validateWhatappsNo(value) {
+  const text = String(value ?? '').trim();
+  if (!text) return null;
+  const number = normalizeWhatsAppNo(text);
+  if (!number) throw new ValidationError(`Nomor WhatsApp tidak valid: ${text}`);
+  return number;
+}
+
+// Token Fonnte WhatsApp per user (opsional; kredensial, tidak pernah dikembalikan API).
+function validateFonnteToken(value) {
+  const token = String(value ?? '').trim();
+  if (!token) return null;
+  if (token.length > 100) throw new ValidationError('FonnteTokenWA maksimal 100 karakter');
+  return token;
+}
+
+const USER_SELECT = 'SELECT `UserID`, `Password`, `Level`, `WhatappsNo`, '
+  + 'IF(`FonnteTokenWA` IS NULL OR `FonnteTokenWA` = \'\', 0, 1) AS `HasFonnteToken`, '
+  + '`Addtime`, `UpdateTime` FROM `Users`';
+
 app.get('/api/users', async (req, res, next) => {
   try {
-    const [users] = await pool.query(
-      'SELECT `UserID`, `Level`, `Addtime`, `UpdateTime` FROM `Users` ORDER BY `UserID`',
-    );
+    const [users] = await pool.query(`${USER_SELECT} ORDER BY \`UserID\``);
     res.json({
       ok: true,
       count: users.length,
@@ -1028,15 +1347,22 @@ app.post('/api/users', async (req, res, next) => {
     const userId = validateUserId(pick(body, 'UserID', 'userId', 'Username', 'username'));
     const password = validatePassword(pick(body, 'Password', 'password'));
     const level = validateLevel(pick(body, 'Level', 'level'));
+    const whatappsNo = validateWhatappsNo(pick(body, 'WhatappsNo', 'WhatsAppNo', 'whatsappNo', 'whatappsNo'));
+    const fonnteToken = validateFonnteToken(
+      pick(body, 'FonnteTokenWA', 'fonnteTokenWA', 'FonnteToken', 'fonnteToken'),
+    );
     try {
-      await pool.query('INSERT INTO `Users` (`UserID`, `Password`, `Level`) VALUES (?, ?, ?)', [userId, password, level]);
+      await pool.query(
+        'INSERT INTO `Users` (`UserID`, `Password`, `Level`, `WhatappsNo`, `FonnteTokenWA`) VALUES (?, ?, ?, ?, ?)',
+        [userId, password, level, whatappsNo, fonnteToken],
+      );
     } catch (error) {
       if (error.code === 'ER_DUP_ENTRY') {
         return res.status(409).json({ ok: false, error: 'UserID sudah terdaftar' });
       }
       throw error;
     }
-    const [rows] = await pool.query('SELECT `UserID`, `Level`, `Addtime`, `UpdateTime` FROM `Users` WHERE `UserID` = ?', [userId]);
+    const [rows] = await pool.query(`${USER_SELECT} WHERE \`UserID\` = ?`, [userId]);
     return res.status(201).json({ ok: true, user: rows[0] });
   } catch (error) {
     return next(error);
@@ -1051,15 +1377,24 @@ app.put('/api/users/:userId', async (req, res, next) => {
       ? validateUserId(pick(body, 'UserID', 'userId', 'Username', 'username'))
       : oldId;
     const password = validatePassword(pick(body, 'Password', 'password'));
-    const [current] = await pool.query('SELECT `Level` FROM `Users` WHERE `UserID` = ?', [oldId]);
+    const [current] = await pool.query('SELECT `Level`, `WhatappsNo`, `FonnteTokenWA` FROM `Users` WHERE `UserID` = ?', [oldId]);
     if (current.length === 0) {
       return res.status(404).json({ ok: false, error: 'User tidak ditemukan' });
     }
     const level = validateLevel(pick(body, 'Level', 'level'), Number(current[0].Level) || 1);
+    const whatappsInput = pick(body, 'WhatappsNo', 'WhatsAppNo', 'whatsappNo', 'whatappsNo');
+    const whatappsNo = whatappsInput === undefined
+      ? current[0].WhatappsNo
+      : validateWhatappsNo(whatappsInput);
+    const fonnteInput = pick(body, 'FonnteTokenWA', 'fonnteTokenWA', 'FonnteToken', 'fonnteToken');
+    const fonnteToken = fonnteInput === undefined
+      ? current[0].FonnteTokenWA
+      : validateFonnteToken(fonnteInput);
     try {
       const [result] = await pool.query(
-        'UPDATE `Users` SET `UserID` = ?, `Password` = ?, `Level` = ?, `UpdateTime` = CURRENT_TIMESTAMP WHERE `UserID` = ?',
-        [userId, password, level, oldId],
+        'UPDATE `Users` SET `UserID` = ?, `Password` = ?, `Level` = ?, `WhatappsNo` = ?, '
+        + '`FonnteTokenWA` = ?, `UpdateTime` = CURRENT_TIMESTAMP WHERE `UserID` = ?',
+        [userId, password, level, whatappsNo, fonnteToken, oldId],
       );
       if (result.affectedRows === 0) {
         return res.status(404).json({ ok: false, error: 'User tidak ditemukan' });
@@ -1070,7 +1405,7 @@ app.put('/api/users/:userId', async (req, res, next) => {
       }
       throw error;
     }
-    const [rows] = await pool.query('SELECT `UserID`, `Level`, `Addtime`, `UpdateTime` FROM `Users` WHERE `UserID` = ?', [userId]);
+    const [rows] = await pool.query(`${USER_SELECT} WHERE \`UserID\` = ?`, [userId]);
     return res.json({ ok: true, user: rows[0] });
   } catch (error) {
     return next(error);
@@ -1102,19 +1437,17 @@ app.get('/api/pallets', async (req, res, next) => {
 });
 
 // Daftar container untuk APK: master list + daftar yang dikirim APK (Continers_apk),
-// hanya yang IsArrivalCheck = false dan container aktif (Containers.IsActive = 1).
+// hanya container aktif (Containers.IsActive = 1); IsArrivalCheck tidak disaring.
 app.get('/api/listing-pallets', async (req, res, next) => {
   try {
     const table = sqlIdentifier(config.palletListTable, 'PALLET_LIST_TABLE');
     const column = sqlIdentifier(config.palletListColumn, 'PALLET_LIST_COLUMN');
     const [masterRows] = await pool.query(
       `SELECT DISTINCT ${column} AS pallet FROM ${table} `
-      + `WHERE ${column} IS NOT NULL AND ${column} <> '' AND \`IsArrivalCheck\` = 0`,
+      + `WHERE ${column} IS NOT NULL AND ${column} <> ''`,
     );
     const [pushedRows] = await pool.query(
-      'SELECT p.`PalletNo` AS pallet FROM `Continers_apk` p '
-      + 'LEFT JOIN `Containers` c ON c.`ContainerNo` = p.`PalletNo` '
-      + 'WHERE c.`ContainerNo` IS NULL OR c.`IsArrivalCheck` = 0',
+      'SELECT `PalletNo` AS pallet FROM `Continers_apk`',
     );
     // Hanya container yang IsActive = 1 yang dikirim ke APK.
     const [activeRows] = await pool.query(
@@ -1137,6 +1470,7 @@ app.get('/api/listing-pallets', async (req, res, next) => {
 // Daftar container dari APK (upsert ke Continers_apk, menunggu approval).
 app.post('/api/listing-pallets', async (req, res, next) => {
   try {
+    await assertScanWhVersion(req);
     const body = req.body || {};
     const list = Array.isArray(body) ? body : body.pallets;
     if (!Array.isArray(list) || list.length === 0) {

@@ -486,9 +486,6 @@ body { font-family: "Segoe UI", Arial, sans-serif; color: #0f172a; margin: 16px;
 .report-footer { margin-top: 10px; font-size: 12px; display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
 .report-checkby { display: flex; flex-direction: column; gap: 2px; }
 .report-checkby .checkby-name { margin-left: 62px; }
-.report-barcode-box { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 5px 8px; border: 1px solid #334155; border-radius: 3px; max-width: 260px; }
-.report-qr { display: block; width: 120px; height: 120px; }
-.report-barcode-caption { font-size: 8px; letter-spacing: .6px; text-align: center; word-break: break-all; }
 .dotted { display: inline-block; min-width: 110px; border-bottom: 1px dotted #334155; }
 `;
 
@@ -506,58 +503,8 @@ function reportKg(value) {
   return num(value).toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-// QR Code (library qrcode-generator di public/vendor) dengan logo di tengah.
-// Logo dibaca sekali sebagai data URI agar ikut terekspor di file HTML.
-let logoDataUrlPromise = null;
-function loadLogoDataUrl() {
-  if (!logoDataUrlPromise) {
-    logoDataUrlPromise = fetch('/Logo.png')
-      .then((response) => (response.ok ? response.blob() : null))
-      .then((blob) => new Promise((resolve) => {
-        if (!blob) return resolve('');
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = () => resolve('');
-        return reader.readAsDataURL(blob);
-      }))
-      .catch(() => '');
-  }
-  return logoDataUrlPromise;
-}
-
-function qrSvg(text, logoUrl) {
-  const qr = qrcode(0, 'H');
-  qr.addData(text);
-  qr.make();
-  const count = qr.getModuleCount();
-  const quiet = 2;
-  const size = count + quiet * 2;
-  let pathData = '';
-  for (let row = 0; row < count; row += 1) {
-    for (let col = 0; col < count; col += 1) {
-      if (qr.isDark(row, col)) pathData += `M${col + quiet} ${row + quiet}h1v1h-1z`;
-    }
-  }
-  let logo = '';
-  if (logoUrl) {
-    const logoSize = Math.round(count * 0.24);
-    const logoPos = quiet + (count - logoSize) / 2;
-    const pad = Math.max(1, Math.round(count * 0.02));
-    logo = `<rect x="${logoPos - pad}" y="${logoPos - pad}" width="${logoSize + pad * 2}" height="${logoSize + pad * 2}" fill="#fff" rx="1"></rect>`
-      + `<image href="${logoUrl}" x="${logoPos}" y="${logoPos}" width="${logoSize}" height="${logoSize}" preserveAspectRatio="xMidYMid meet"></image>`;
-  }
-  return `<svg class="report-qr" viewBox="0 0 ${size} ${size}" role="img" aria-label="QR Code ${escapeHtml(text)}">`
-    + `<rect width="${size}" height="${size}" fill="#fff"></rect>`
-    + `<path d="${pathData}" fill="#000"></path>${logo}</svg>`;
-}
-
-function reportDateCompact() {
-  const now = new Date();
-  return `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
-}
-
 // Form Arrival Check (semua jenis defect + optional, Tubers/KG, 20 baris).
-function arrivalReportSheet(containerNo, records, logoUrl) {
+function arrivalReportSheet(containerNo, records) {
   const bySack = new Map();
   for (const record of records) bySack.set(Number(record.SackNo), record);
   const optionals = optionalNames(records);
@@ -566,8 +513,6 @@ function arrivalReportSheet(containerNo, records, logoUrl) {
     records.map((record) => String(record.UserID ?? '').trim()).filter(Boolean),
   )];
   const checkBy = userIds.join(', ') || '..................................';
-  // QR Code: ContainerNo + UserID + Tanggal (YYYYMMDD).
-  const qrText = `${containerNo}-${userIds.join('+') || 'NOUSER'}-${reportDateCompact()}`;
   const groups = [
     ...FIXED_TYPES.map((type) => ({ label: type.label, qty: type.qty, kg: type.kg })),
     ...optionals.map((name) => ({ label: name, optional: true })),
@@ -599,10 +544,6 @@ function arrivalReportSheet(containerNo, records, logoUrl) {
       <div class="report-checkby">
         <div class="checkby-name">(${escapeHtml(checkBy)})</div>
         <div>Check by : <i class="dotted"></i></div>
-      </div>
-      <div class="report-barcode-box">
-        ${qrSvg(qrText, logoUrl)}
-        <div class="report-barcode-caption">${escapeHtml(qrText)}</div>
       </div>
     </div>
   </div>`;
@@ -658,13 +599,10 @@ reportArrivalButton.addEventListener('click', async () => {
   }
   reportArrivalButton.disabled = true;
   try {
-    const [body, logoUrl] = await Promise.all([
-      request(`/api/arrival-checks?palletNo=${encodeURIComponent(containerNo)}&limit=5000`),
-      loadLogoDataUrl(),
-    ]);
+    const body = await request(`/api/arrival-checks?palletNo=${encodeURIComponent(containerNo)}&limit=5000`);
     showReport(
       `Report Arrival Check · ${containerNo}`,
-      arrivalReportSheet(containerNo, body.records || [], logoUrl),
+      arrivalReportSheet(containerNo, body.records || []),
       `${containerNo}_ReportArrivalCheck`,
     );
   } catch (error) {

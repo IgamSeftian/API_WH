@@ -94,9 +94,21 @@ CREATE TABLE IF NOT EXISTS \`Users\` (
   \`UserID\` VARCHAR(100) NOT NULL,
   \`Password\` VARCHAR(100) NOT NULL,
   \`Level\` TINYINT NOT NULL DEFAULT 1,
+  \`WhatappsNo\` VARCHAR(20) NULL,
+  \`FonnteTokenWA\` VARCHAR(100) NULL,
   \`Addtime\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   \`UpdateTime\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (\`UserID\`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`;
+
+// Pengaturan aplikasi (key-value): nomor notifikasi WhatsApp dan versi ScanWH.
+const CREATE_SETTINGS_TABLE = `
+CREATE TABLE IF NOT EXISTS \`App_Settings\` (
+  \`Name\` VARCHAR(64) NOT NULL,
+  \`Value\` TEXT NULL,
+  \`UserID\` VARCHAR(100) NULL,
+  \`UpdateTime\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (\`Name\`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`;
 
 async function initSchema() {
@@ -107,6 +119,7 @@ async function initSchema() {
   await pool.query(CREATE_CONTAINERS_APK_TABLE);
   await pool.query(CREATE_TRACE_LOG_TABLE);
   await pool.query(CREATE_USERS_TABLE);
+  await pool.query(CREATE_SETTINGS_TABLE);
   // Pindahkan isi tabel lama Pallet_Listing (bila ada) ke Continers_apk sekali.
   const [legacyPalletListing] = await pool.query("SHOW TABLES LIKE 'Pallet_Listing'");
   if (legacyPalletListing.length > 0) {
@@ -166,6 +179,20 @@ async function initSchema() {
   if (levelColumns.length === 0) {
     await pool.query(
       'ALTER TABLE `Users` ADD COLUMN `Level` TINYINT NOT NULL DEFAULT 1 AFTER `Password`',
+    );
+  }
+  // Nomor WhatsApp user (opsional) untuk notifikasi.
+  const [whatappsColumns] = await pool.query('SHOW COLUMNS FROM `Users` LIKE ?', ['WhatappsNo']);
+  if (whatappsColumns.length === 0) {
+    await pool.query(
+      'ALTER TABLE `Users` ADD COLUMN `WhatappsNo` VARCHAR(20) NULL AFTER `Level`',
+    );
+  }
+  // Token Fonnte WhatsApp per user (opsional, disimpan seperti kredensial).
+  const [fonnteColumns] = await pool.query('SHOW COLUMNS FROM `Users` LIKE ?', ['FonnteTokenWA']);
+  if (fonnteColumns.length === 0) {
+    await pool.query(
+      'ALTER TABLE `Users` ADD COLUMN `FonnteTokenWA` VARCHAR(100) NULL AFTER `WhatappsNo`',
     );
   }
 }

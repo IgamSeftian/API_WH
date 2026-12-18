@@ -19,11 +19,13 @@ Sebelum masuk Main Menu, APK memvalidasi akun ke server. Endpoint ini publik (ti
 GET /api/login
 Content-Type: application/json
 
-{ "UserID": "igam", "Password": "123" }
+{ "UserID": "igam", "Password": "123", "Version": "1.0.0+1" }
 ```
 
-- Sukses: `{ "status": "Sukses", "Msg": "Login berhasil" }`.
-- Gagal: `{ "status": "Gagal", "Msg": "Password Salah" }` atau `{ "status": "Gagal", "Msg": "User tidak ditemukan" }`.
+- Sukses: `{ "status": "Sukses", "VersionAllowed": true, "Msg": "Login berhasil" }`.
+- Versi ditolak: `{ "status": "Gagal", "VersionAllowed": false, "Msg": "Program anda belum Update,, tidak bisa login" }`.
+- Akun gagal: `{ "status": "Gagal", "Msg": "Password Salah" }` atau `{ "status": "Gagal", "Msg": "User tidak ditemukan" }`.
+- `Version` = versi APK (`AppInfo.version`). Versi yang disetujui diatur admin di halaman web `/Control`; bila kosong semua versi boleh. Versi penuh (`1.0.0+1`) atau tanpa akhiran build (`1.0.0`) dicocokkan.
 - Bandingkan `status` secara case-insensitive (`Sukses`/`sukses`). Pesan error dibaca dari `Msg` (fallback `msg`/`message`/`error`).
 - Timeout 10 detik. Bila jaringan gagal, tolak login dan minta operator coba lagi.
 - Akun tersimpan di tabel `Users` di server; akun default `igam/123` dibuat saat tabel masih kosong.
@@ -228,6 +230,21 @@ Contoh body:
 `Mime` yang didukung: `image/jpeg`, `image/png`, `image/webp`. `Type` panjang 1–64 karakter dan boleh berisi huruf, angka, spasi, `.`, `_`, `-`, `/`, `&`, `(`, `)` (mis. `awal`, `neto`, `mg`, atau nama optional defect `TNF`). Batas default ukuran foto setelah decode adalah 8 MB per foto. Server juga menerima Data URL di field Base64, tetapi lebih baik APK mengirim Base64 tanpa prefix dan mengisi `Mime`.
 
 Respons sukses berisi `ok: true`, `count`, dan `affectedRows`. Foto dapat dibaca kembali dari `GET /api/arrival-checks/:palletNo/:sackNo/photos`, yang mengembalikan array foto dengan `Type`, `Mime`, `Base64`, dan `UpdateTime`.
+
+## Validasi versi ScanWH
+
+Bila admin mengisi **Versi ScanWH Wajib** di halaman web `/Control`, server
+menolak save/push dari APK yang versinya tidak sama persis. Kirim versi APK di
+header `X-ScanWH-Version` (atau field body `AppVersion`) pada:
+
+- `POST /api/arrival-checks`
+- `POST /api/arrival-checks/photos`
+- `POST /api/listing-pallets`
+
+Respons penolakan: HTTP `400` dengan
+`{ "ok": false, "error": "Versi ScanWH tidak sesuai (...)" }`. Tampilkan pesan
+`error` dan minta operator memperbarui APK; jangan retry otomatis. Jika
+pengaturan versi kosong, validasi tidak aktif.
 
 ## Perilaku offline dan antrean
 

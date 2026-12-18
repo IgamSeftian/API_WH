@@ -4,6 +4,8 @@ const form = document.getElementById('userForm');
 const userIdInput = document.getElementById('userId');
 const passwordInput = document.getElementById('password');
 const levelInput = document.getElementById('level');
+const whatappsNoInput = document.getElementById('whatappsNo');
+const fonnteTokenInput = document.getElementById('fonnteToken');
 const formTitle = document.getElementById('formTitle');
 const saveButton = document.getElementById('saveButton');
 const cancelButton = document.getElementById('cancelButton');
@@ -58,6 +60,8 @@ function render() {
     return `<tr>
       <td><strong>${id}</strong></td>
       <td>${levelBadge(item.Level)}</td>
+      <td>${escapeHtml(item.WhatappsNo || '—')}</td>
+      <td>${item.HasFonnteToken ? '<span class="active-badge">Terisi</span>' : '—'}</td>
       <td>${escapeHtml(item.Addtime || '—')}</td>
       <td>${escapeHtml(item.UpdateTime || '—')}</td>
       <td><div class="row-actions">
@@ -83,9 +87,12 @@ async function loadUsers() {
 function openUserModal(item = null) {
   editingId = item ? item.UserID : null;
   form.reset();
+  fonnteTokenInput.value = '';
   if (item) {
     userIdInput.value = item.UserID;
+    passwordInput.value = item.Password || '';
     levelInput.value = String(Number(item.Level) || 1);
+    whatappsNoInput.value = item.WhatappsNo || '';
     formTitle.textContent = `Edit ${item.UserID}`;
     saveButton.textContent = 'Simpan Perubahan';
     cancelButton.hidden = false;
@@ -95,6 +102,8 @@ function openUserModal(item = null) {
     saveButton.textContent = 'Tambah';
     cancelButton.hidden = true;
   }
+  // No. WhatsApp wajib hanya saat menambah user baru.
+  whatappsNoInput.required = !item;
   userModal.hidden = false;
   passwordInput.focus();
 }
@@ -113,17 +122,28 @@ form.addEventListener('submit', async (event) => {
   const userId = userIdInput.value.trim();
   const password = passwordInput.value;
   const level = Number(levelInput.value) || 1;
-  if (!userId || !password) return;
+  const whatappsNo = whatappsNoInput.value.trim();
+  const fonnteToken = fonnteTokenInput.value.trim();
+  if (!userId || !password) {
+    showMessage('UserID dan Password wajib diisi.', 'error');
+    return;
+  }
+  if (!editingId && !whatappsNo) {
+    showMessage('No. WhatsApp wajib diisi saat menambah user.', 'error');
+    return;
+  }
   saveButton.disabled = true;
   try {
+    const payload = { UserID: userId, Password: password, Level: level, WhatappsNo: whatappsNo };
+    if (fonnteToken) payload.FonnteTokenWA = fonnteToken;
     if (editingId) {
       await request(`/api/users/${encodeURIComponent(editingId)}`, {
-        method: 'PUT', body: JSON.stringify({ UserID: userId, Password: password, Level: level }),
+        method: 'PUT', body: JSON.stringify(payload),
       });
       showMessage('User berhasil diperbarui.', 'success');
     } else {
       await request('/api/users', {
-        method: 'POST', body: JSON.stringify({ UserID: userId, Password: password, Level: level }),
+        method: 'POST', body: JSON.stringify(payload),
       });
       showMessage('User berhasil ditambahkan.', 'success');
     }

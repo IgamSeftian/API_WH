@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Control · ScanWH</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/container.css">
+  <link rel="stylesheet" href="/menu.css">
+  <link rel="stylesheet" href="/admin-tools.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-title">
+      <div class="menu-anchor">
+        <button id="menuToggle" class="menu-toggle" type="button" aria-controls="mainMenu" aria-expanded="false">
+          <span class="menu-icon" aria-hidden="true"><span></span><span></span><span></span></span>
+          Menu
+          <span class="menu-caret" aria-hidden="true">▼</span>
+        </button>
+        <nav id="mainMenu" class="main-menu" hidden aria-label="Menu utama">
+          <a href="/Main">Main Gudang</a>
+          <a href="/MasterContainers">Master Containers</a>
+          <a href="/ContainerApk">Container APK</a>
+          <a href="/DataArrival">Data Arrival Check</a>
+          <div class="menu-group">
+            <button type="button" class="menu-group-toggle" aria-expanded="false" aria-controls="toolsAdminMenu">
+              Tools Admin <span class="menu-group-caret" aria-hidden="true">▾</span>
+            </button>
+            <div id="toolsAdminMenu" class="menu-submenu">
+              <div class="menu-submenu-inner">
+                <a href="/MasterUsers">Master Users</a>
+                <a href="/TraceLog">Trace Log</a>
+                <a href="/BrowserQuery">Browser Query</a>
+                <a href="/Control" class="active">Control</a>
+              </div>
+            </div>
+          </div>
+          <hr class="menu-sep">
+          <form method="post" action="/logout">
+            <button type="submit">Logout</button>
+          </form>
+        </nav>
+      </div>
+      <div>
+        <h1>Control</h1>
+        <p class="subtitle">Notifikasi WhatsApp Arrival Check &amp; validasi versi ScanWH (khusus Full Akses)</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span id="sessionInfo" class="session-info"></span>
+      <a class="btn back-link" href="/DataArrival">Kembali ke Data</a>
+    </div>
+  </header>
+  <main>
+    <form id="controlForm" class="cards-form">
+      <section class="card">
+        <div class="card-head">
+          <h2>Notifikasi Setting</h2>
+          <div class="list-tools">
+            <span id="waStatus" class="summary">Memuat…</span>
+            <button id="saveButton" class="btn btn--primary" type="submit">Simpan</button>
+            <button id="refreshButton" class="btn" type="button">Muat Ulang</button>
+          </div>
+        </div>
+        <p id="message" class="form-message" role="status" aria-live="polite"></p>
+        <div class="container-form">
+          <label class="field-full">Token Fonnte WA
+            <input id="fonnteToken" type="password" maxlength="100" placeholder="Token dari dashboard Fonnte" autocomplete="new-password">
+          </label>
+          <fieldset class="notif-group">
+            <legend>List Nomor Notifikasi Mulai</legend>
+            <div class="notif-grid">
+              <div class="notif-head">Tersedia <span>(belum dimasukkan)</span></div>
+              <table>
+                <thead><tr><th>Nomor</th><th>User</th><th>Aksi</th></tr></thead>
+                <tbody id="mulaiAvailable"></tbody>
+              </table>
+            </div>
+            <div class="notif-grid">
+              <div class="notif-head">Sudah dimasukkan</div>
+              <table>
+                <thead><tr><th>Nomor</th><th>User</th><th>Aksi</th></tr></thead>
+                <tbody id="mulaiSelected"></tbody>
+              </table>
+            </div>
+          </fieldset>
+          <fieldset class="notif-group">
+            <legend>List Nomor Notifikasi Selesai</legend>
+            <div class="notif-grid">
+              <div class="notif-head">Tersedia <span>(belum dimasukkan)</span></div>
+              <table>
+                <thead><tr><th>Nomor</th><th>User</th><th>Aksi</th></tr></thead>
+                <tbody id="selesaiAvailable"></tbody>
+              </table>
+            </div>
+            <div class="notif-grid">
+              <div class="notif-head">Sudah dimasukkan</div>
+              <table>
+                <thead><tr><th>Nomor</th><th>User</th><th>Aksi</th></tr></thead>
+                <tbody id="selesaiSelected"></tbody>
+              </table>
+            </div>
+          </fieldset>
+        </div>
+        <p class="summary">
+          Token Fonnte dipakai mengirim pesan WhatsApp notifikasi. Nomor notifikasi bisa
+          dimasukkan lebih dari satu; daftar nomor diambil dari kolom WhatsApp di halaman
+          Master Users. Notifikasi Mulai dikirim saat karung pertama container disimpan;
+          Selesai saat container lengkap 20/20.
+        </p>
+      </section>
+      <section class="card">
+        <div class="card-head">
+          <h2>Versi ScanWH</h2>
+        </div>
+        <div class="container-form">
+          <label>Versi ScanWH Wajib
+            <input id="scanWhVersion" type="text" maxlength="32" placeholder="mis. 1.0.5" autocomplete="off">
+          </label>
+          <label>Versi ScanWH Disetujui untuk Login
+            <input id="loginVersion" type="text" maxlength="32" placeholder="mis. 1.0.5+2" autocomplete="off">
+          </label>
+        </div>
+        <p class="summary">
+          Versi ScanWH Wajib harus sama persis dengan versi APK: jika kosong validasi mati,
+          jika berbeda ScanWH tidak bisa save/push data. Versi Disetujui untuk Login dipakai
+          saat APK login: kosong = semua versi boleh, selain itu hanya versi tersebut (atau
+          tanpa akhiran build) yang bisa masuk.
+        </p>
+      </section>
+    </form>
+  </main>
+  <script src="/menu.js"></script>
+  <script src="/control.js"></script>
+</body>
+</html>

@@ -62,6 +62,27 @@
 .query-cell { max-width: 480px; white-space: pre-wrap; word-break: break-word; }
 .query-null { color: var(--muted); font-style: italic; }
 
+/* Form Control yang membungkus beberapa card. */
+.cards-form { display: flex; flex-direction: column; gap: 18px; }
+.container-form label.field-full { flex: 1 1 100%; }
+
+/* Grid pindah nomor notifikasi (Control): atas = tersedia, bawah = sudah dimasukkan. */
+.notif-group {
+  margin: 0;
+  padding: 10px 14px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  flex: 1 1 340px;
+  min-width: min(340px, 78vw);
+}
+.notif-group legend { padding: 0 6px; font-size: 13px; font-weight: 700; color: var(--muted); }
+.notif-grid { margin-top: 10px; }
+.notif-head { margin-bottom: 4px; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+.notif-head span { font-weight: 400; text-transform: none; }
+.notif-grid table { width: 100%; }
+.notif-grid th, .notif-grid td { padding: 6px 8px; font-size: 13px; }
+.notif-grid .btn { padding: 4px 10px; font-size: 12px; }
+
 @media (max-width: 640px) {
   .trace-preview { max-width: 60vw; }
   .pager { justify-content: space-between; }

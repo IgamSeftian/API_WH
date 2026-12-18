@@ -48,7 +48,7 @@ if (sessionInfo) {
       document.body.dataset.level = String(level);
       if (level !== 1) {
         document.querySelectorAll(
-          '.main-menu a[href="/MasterUsers"], .main-menu a[href="/TraceLog"], .main-menu a[href="/BrowserQuery"]',
+          '.main-menu a[href="/MasterUsers"], .main-menu a[href="/TraceLog"], .main-menu a[href="/BrowserQuery"], .main-menu a[href="/Control"]',
         ).forEach((link) => {
           link.hidden = true;
           link.style.display = 'none';
