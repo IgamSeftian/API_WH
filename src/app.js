@@ -1503,6 +1503,7 @@ app.get('/api/container-apk', async (req, res, next) => {
       + 'p.`Addtime`, p.`UpdateTime`, '
       + 'IF(c.`ContainerNo` IS NULL, 0, 1) AS `InContainers`, c.`IsActive`, c.`IsArrivalCheck` '
       + 'FROM `Continers_apk` p LEFT JOIN `Containers` c ON c.`ContainerNo` = p.`PalletNo` '
+      + 'WHERE c.`ContainerNo` IS NULL '
       + 'ORDER BY p.`IsApproved` ASC, p.`UpdateTime` DESC, p.`PalletNo`',
     );
     res.json({ ok: true, count: rows.length, containers: rows });
