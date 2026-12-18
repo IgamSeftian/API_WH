@@ -1,10 +1,21 @@
-// Koneksi database ScanWH API.
+// Koneksi database ScanWH API (versi server preprod/Docker).
 // Nilai koneksi dibaca dari .env (DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME);
-// jangan menulis kredensial langsung di file ini.
+// jangan menulis kredensial langsung di file ini. Bila variabel tidak diisi,
+// dipakai nilai bawaan yang sama dengan branch main.
 const mysql = require('mysql2/promise');
-const config = require('./config');
+// config.js memuat .env dari root project.
+require('./config');
 
-const { connectRetries, connectRetryDelayMs, ...connection } = config.db;
+const env = process.env;
+
+const connection = {
+  host: env.DB_HOST || '127.0.0.1',
+  port: Number(env.DB_PORT || 3306),
+  user: env.DB_USER || 'root',
+  password: env.DB_PASSWORD || '',
+  database: env.DB_NAME || 'opration',
+  connectionLimit: Number(env.DB_POOL_SIZE || 10),
+};
 
 const pool = mysql.createPool({
   ...connection,
@@ -12,16 +23,9 @@ const pool = mysql.createPool({
   charset: 'utf8mb4',
   // Kembalikan DATETIME sebagai string apa adanya agar payload konsisten dengan ekspor ScanWH.
   dateStrings: true,
-  // DECIMAL (grossKg, Kg, SUM) dikembalikan sebagai angka JSON, bukan teks "10.00".
-  decimalNumbers: true,
 });
 
 // Untuk log: tanpa password.
-const connectionInfo = {
-  host: connection.host,
-  port: connection.port,
-  user: connection.user,
-  database: connection.database,
-};
+const { password, ...connectionInfo } = connection;
 
 module.exports = { pool, connection: connectionInfo };

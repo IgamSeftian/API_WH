@@ -22,6 +22,17 @@ if (menuToggle && mainMenu) {
   });
 }
 
+// Sub menu "Tools Admin": hover sudah ditangani CSS; klik untuk buka/tutup
+// (berguna di perangkat sentuh / keyboard).
+const menuGroupToggle = document.querySelector('.menu-group-toggle');
+if (menuGroupToggle) {
+  menuGroupToggle.addEventListener('click', () => {
+    const group = menuGroupToggle.closest('.menu-group');
+    const open = group.classList.toggle('is-open');
+    menuGroupToggle.setAttribute('aria-expanded', String(open));
+  });
+}
+
 // Sesuaikan menu & aksi dengan Level hak akses sesi:
 // 1 = Full Akses, 2 = Full Akses tanpa menu User, 5 = hanya view tanpa menu User.
 if (sessionInfo) {
@@ -36,10 +47,18 @@ if (sessionInfo) {
       sessionInfo.textContent = `${body.userId} · ${body.levelLabel || `Level ${level}`}`;
       document.body.dataset.level = String(level);
       if (level !== 1) {
-        document.querySelectorAll('.main-menu a[href="/MasterUsers"]').forEach((link) => {
+        document.querySelectorAll(
+          '.main-menu a[href="/MasterUsers"], .main-menu a[href="/TraceLog"], .main-menu a[href="/BrowserQuery"], .main-menu a[href="/Control"]',
+        ).forEach((link) => {
           link.hidden = true;
           link.style.display = 'none';
         });
+        // Seluruh isi Tools Admin hanya untuk level 1: sembunyikan sub menunya.
+        const toolsGroup = document.querySelector('.main-menu .menu-group');
+        if (toolsGroup) {
+          toolsGroup.hidden = true;
+          toolsGroup.style.display = 'none';
+        }
       }
       if (level === 5) {
         document.body.classList.add('view-only');

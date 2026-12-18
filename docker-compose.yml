@@ -36,6 +36,12 @@ services:
       DEFAULT_LOGIN_PASSWORD: ${DEFAULT_LOGIN_PASSWORD:?DEFAULT_LOGIN_PASSWORD wajib diisi di .env}
       TRACE_LOG: ${TRACE_LOG:-1}
       TRACE_MAX_CHARS: ${TRACE_MAX_CHARS:-20000}
+      # Notifikasi WhatsApp Cloud API (Meta); kosong = mati. Nomor diatur di /Control.
+      WA_TOKEN: ${WA_TOKEN:-}
+      WA_PHONE_NUMBER_ID: ${WA_PHONE_NUMBER_ID:-}
+      WA_API_VERSION: ${WA_API_VERSION:-v22.0}
+      # Salt URL /api/Download (barcode).
+      DOWNLOAD_SALT: ${DOWNLOAD_SALT:-M@rl}
     ports:
       - "127.0.0.1:${API_PUBLISH_PORT:-18080}:8080"
     depends_on:

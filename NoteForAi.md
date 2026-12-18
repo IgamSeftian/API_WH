@@ -10,7 +10,7 @@ foto) untuk memeriksa data yang sudah masuk tanpa membuka HeidiSQL/phpMyAdmin.
 
 ## Stack
 - Node.js (CommonJS, `require`)
-- Express 4, `cors`, `dotenv`, `mysql2/promise` (connection pool)
+- Express 4, `cors`, `dotenv`, `mysql2/promise` (connection pool), `pdfkit` (PDF report)
 - Frontend statis vanilla HTML/CSS/JS (tanpa build step, tanpa framework)
 - MySQL/MariaDB
 
@@ -19,8 +19,11 @@ foto) untuk memeriksa data yang sudah masuk tanpa membuka HeidiSQL/phpMyAdmin.
 API_WH/
 ├─ src/
 │  ├─ app.js       # routes, validasi, middleware auth + error, static serving
-│  ├─ ConDB.js     # pool MySQL dari config.db (tanpa kredensial di kode)
-│  ├─ config.js    # baca .env (PORT, DB_*, API_TOKEN, CORS, batas ukuran, pallet list)
+│  ├─ ConDB.js     # pengaturan koneksi DB + pool MySQL (ubah koneksi di sini)
+│  ├─ config.js    # baca .env (PORT, API_TOKEN, batas ukuran, pallet list, WhatsApp)
+│  ├─ whatsapp.js  # pengirim WhatsApp Cloud API (Meta) + normalisasi nomor
+│  ├─ download.js  # PDF Report Arrival Check/Berat Awal + ZIP foto (untuk /api/Download)
+│  ├─ linkcrypt.js # enkripsi/dekripsi AES-256-GCM parameter URL (salt dari config)
 │  ├─ db.js        # skema CREATE TABLE IF NOT EXISTS + migrasi
 │  └─ server.js    # entrypoint: initSchema lalu listen, graceful shutdown
 ├─ public/
@@ -31,12 +34,21 @@ API_WH/
 │  ├─ container.css   # style halaman container (dipakai juga halaman user)
 │  ├─ container.js    # CRUD container, detail KG/Qty + gambar
 │  ├─ user.html       # halaman Master User (/api/user)
-│  └─ user.js         # CRUD user + setting password
+│  ├─ user.js         # CRUD user + setting password
+│  ├─ tracelog.html   # halaman Trace Log (/TraceLog, level 1)
+│  ├─ tracelog.js     # filter/paging + detail log
+│  ├─ browser-query.html # halaman Browser Query (/BrowserQuery, level 1)
+│  ├─ browser-query.js   # editor SQL + tampilan hasil
+│  ├─ control.html       # halaman Control (/Control, level 1)
+│  ├─ control.js         # pengaturan notifikasi WA + versi ScanWH
+│  ├─ admin-tools.css    # style bersama Trace Log & Browser Query
 ├─ installer/
 │  ├─ install.bat      # dijalankan di mesin target (dari dalam exe)
 │  ├─ uninstall.bat    # disalin ke folder instalasi
 │  ├─ build-exe.ps1    # builder IExpress (payload.zip + node.zip)
 │  └─ build-exe.bat    # wrapper klik-dua-kali untuk builder
+├─ tools/
+│  └─ encrypt-link.js  # buat parameter q terenkripsi untuk URL /api/Download
 ├─ dist/
 │  └─ API_WH_Setup.exe # hasil build, tidak di-commit
 ├─ BuatExe.ps1     # wrapper build installer (meneruskan ke installer/build-exe.ps1)
@@ -54,41 +66,35 @@ API_WH/
 └─ README.md       # panduan singkat
 ```
 
-## Konfigurasi (`src/config.js`)
-Semua konfigurasi, termasuk koneksi database, dibaca dari `.env` di root project
-(template: `.env.example`). Jangan menulis host/user/password database di kode.
+## Konfigurasi (`src/config.js`, `src/ConDB.js`)
+Konfigurasi umum dibaca dari `.env` di root project. Koneksi database (host, port,
+user, password, nama DB, pool) diatur langsung di `src/ConDB.js` — ubah di file
+itu bila server database berubah. Nilai `DB_*` lama di `.env` sudah tidak dipakai.
 
 | Key | Default | Keterangan |
 | --- | --- | --- |
-| `NODE_ENV` | development | `development` = detail error SQL ikut di respons 500 |
 | `PORT` | 8080 | Port HTTP |
-| `HOST` | 0.0.0.0 | Agar bisa diakses HP di LAN; `127.0.0.1` bila di balik nginx |
-| `DB_HOST`/`DB_PORT` | 127.0.0.1/3306 | Server MySQL |
-| `DB_USER`/`DB_PASSWORD` | root/(kosong) | Pakai user khusus aplikasi, plugin `mysql_native_password` |
-| `DB_NAME` | scanwh | Nama database |
-| `DB_POOL_SIZE` | 10 | Connection limit |
-| `DB_CONNECT_RETRIES` | 10 | Percobaan koneksi saat start (jeda `DB_CONNECT_RETRY_DELAY_MS`, 3000) |
-| `CORS_ORIGINS` | (kosong) | Origin browser lain yang diizinkan; kosong = CORS mati |
-| `TRUST_PROXY` | (kosong) | Setelan `trust proxy` Express saat di balik nginx |
-| `PALLET_LIST_TABLE` | `Containers` | Tabel sumber GET `/api/listing-pallets` (wajib punya kolom `IsArrivalCheck`) |
+| `HOST` | 0.0.0.0 | Agar bisa diakses HP di LAN |
+| `PALLET_LIST_TABLE` | `Containers` | Tabel sumber GET `/api/listing-pallets` |
 | `PALLET_LIST_COLUMN` | `ContainerNo` | Kolom sumber daftar container |
-| `API_TOKEN` | (kosong) | Opsional: token bersama untuk APK lama (masa transisi). Kosong = hanya login user |
-| `APK_TOKEN_TTL_DAYS` | 30 | Masa berlaku token login APK dari `GET /api/login` |
+| `API_TOKEN` | (kosong) | Jika diisi, semua `/api/*` (kecuali health) wajib token |
 | `PHOTO_MAX_BYTES` | 8388608 | Batas 1 foto setelah base64 di-decode |
 | `BODY_LIMIT` | 40mb | Batas payload JSON |
 | `DEFAULT_LOGIN_USER` | `igam` | Akun login default, diisi hanya saat tabel `Users` kosong |
 | `DEFAULT_LOGIN_PASSWORD` | `123` | Password akun login default |
 | `TRACE_LOG` | `1` | `0`/`false`/`off` mematikan pencatatan `TraceLog` |
 | `TRACE_MAX_CHARS` | 20000 | Batas panjang `TraceLog.Deskripsi` (sisanya dipotong) |
+| `WA_TOKEN` | (kosong) | Token WhatsApp Cloud API (Meta); kosong = notifikasi WA mati |
+| `WA_PHONE_NUMBER_ID` | (kosong) | Phone Number ID WhatsApp Cloud API |
+| `WA_API_VERSION` | `v22.0` | Versi Graph API WhatsApp |
+| `DOWNLOAD_SALT` | `M@rl` | Salt enkripsi parameter `q` di URL `/api/Download` |
 
-Konfigurasi aktif ada di `.env` masing-masing mesin (tidak di-commit). Deploy
-produksi Linux memakai `docker-compose.yml` (API + MySQL khusus) dan
-`deploy/nginx-apiwh.conf`; lihat README bagian "Deploy produksi".
+Konfigurasi aktif saat ini: MySQL remote `192.168.0.23:3306`, user `root`,
+database `opration` (lihat `src/ConDB.js`).
 
 ## Skema Database
 Tabel `Arrival_Check_*`, `Containers`, `Continers_apk`, `TraceLog`, dan `Users` dibuat otomatis
-saat start bila belum ada (tabel yang sudah ada tidak diubah). Tabel `Container_Active` (lama)
-**tidak** dibuat otomatis oleh API.
+saat start. Tabel `Container_Active` (lama) **tidak** lagi dibuat otomatis oleh API.
 `Arrival_Check_Tmp` — PK (`PalletNo`, `SackNo`)
 - `PalletNo` VARCHAR(11), `SackNo` TINYINT UNSIGNED
 - `UserID` VARCHAR(100), `Addtime` DATETIME, `UpdateTime` DATETIME
@@ -118,39 +124,50 @@ saat start bila belum ada (tabel yang sudah ada tidak diubah). Tabel `Container_
 - `Deskripsi` LONGTEXT: method + URL + status + durasi, lalu body mentahan
   yang dikirim APK (JSON disanitasi: field `Password` dijadikan `***`),
   dipotong sesuai `TRACE_MAX_CHARS`.
-- Dicatat oleh middleware untuk semua `/api/*` kecuali `/api/health`;
-  kegagalan menulis log tidak menggagalkan request.
+- Dicatat oleh middleware untuk semua `/api/*` kecuali `/api/health`,
+  `/api/tracelog`, `/api/query`, dan `/api/settings` (aktivitas halaman Trace Log/
+  Browser Query/Control tidak ikut dicatat); GET `/api/session` dari halaman
+  `/TraceLog`, `/BrowserQuery`, dan `/Control` juga tidak dicatat; kegagalan
+  menulis log tidak menggagalkan request.
 
 `Users` — PK (`UserID`) untuk validasi `GET /api/login`
 - `Password` VARCHAR(100) (disimpan apa adanya), `Level` TINYINT DEFAULT 1, `Addtime`, `UpdateTime`
+- `WhatappsNo` VARCHAR(20) NULL: nomor WhatsApp user (dinormalisasi, mis. `628123456789`);
+  migrasi startup menambah kolom bila belum ada.
+- `FonnteTokenWA` VARCHAR(100) NULL: token Fonnte WhatsApp per user (kredensial;
+  API hanya mengembalikan `HasFonnteToken` 0/1, token tidak pernah dikirim balik);
+  migrasi startup menambah kolom bila belum ada.
 - `Level` hak akses halaman web: 1 = Full Akses, 2 = Full Akses tanpa Menu User,
   5 = hanya View tanpa Menu User. Migrasi startup menambah kolom `Level` bila belum ada.
 - Dibuat otomatis; bila tabel kosong diisi satu akun default dari
   `DEFAULT_LOGIN_USER`/`DEFAULT_LOGIN_PASSWORD` (Level 1). Akun lain lewat UI Master Users.
+
+`App_Settings` — pengaturan aplikasi (dibuat otomatis)
+- `Name` VARCHAR(64) PK, `Value` TEXT NULL, `UserID`, `UpdateTime`
+- Dipakai halaman `/Control`: `WaNotifMulai`, `WaNotifSelesai` (daftar nomor WA
+  dipisah koma), `FonnteToken` (token gateway Fonnte untuk mengirim WA),
+  `ScanWhVersion` (versi APK wajib untuk save/push; kosong =
+  validasi mati), dan `LoginVersionAllowed` (versi APK yang boleh login; kosong =
+  semua versi boleh).
 
 `Continers_apk` (nama tabel sesuai permintaan; dulu `Pallet_Listing`) — PK (`PalletNo`)
 - Daftar container yang dikirim APK lewat `POST /api/listing-pallets`; `UserID`, `UpdateTime`.
 - Butuh approval sebelum masuk ke `Containers`: `IsApproved` TINYINT(1) DEFAULT 0,
   `ApprovedBy`, `ApprovedAt`, `Addtime`, `UpdateTime`.
 - Ikut digabungkan pada `GET /api/listing-pallets` (tetap disaring `IsArrivalCheck = 0`).
-- Dibuat otomatis (`CREATE TABLE IF NOT EXISTS`) saat start. Bila tabel lama `Pallet_Listing` ada,
-  isinya dipindahkan ke `Continers_apk`.
+- Dibuat otomatis saat start. Bila tabel lama `Pallet_Listing` ada, isinya dipindahkan sekali.
 
 Pool memakai `dateStrings: true` supaya DATETIME dikembalikan sebagai string
-`YYYY-MM-DD HH:mm:ss` (konsisten dengan payload ekspor aplikasi), dan
-`decimalNumbers: true` supaya DECIMAL dikembalikan sebagai angka JSON.
+`YYYY-MM-DD HH:mm:ss` (konsisten dengan payload ekspor aplikasi).
 
 ## Endpoint
 Semua response JSON `{ ok: true, ... }`; error `{ ok: false, error }`.
-Semua `/api/*` kecuali `health`, `login`, `logout`, `session` wajib salah satu: cookie sesi web
-(`/login`), token login APK (`Authorization: Bearer <Token>` dari `GET /api/login`, hash-nya di
-tabel `ApiTokens`), atau `API_TOKEN` bersama bila diisi. Level user berlaku untuk sesi web dan
-token APK (Level 5 hanya GET, `/api/users` hanya Level 1). Token APK dicabut saat user diubah/dihapus.
+Jika `API_TOKEN` diisi: header `Authorization: Bearer <token>` atau `x-api-token`.
 
 | Method | Path | Keterangan |
 | --- | --- | --- |
 | GET | `/api/health` | Cek server + koneksi DB (tanpa token) |
-| GET | `/api/login` | Validasi akun operator (tanpa token); body JSON `{ UserID, Password }` |
+| GET | `/api/login` | Validasi akun operator (tanpa token); body JSON `{ UserID, Password, Version }` |
 | POST | `/api/arrival-checks` | Upsert satu/banyak record (`{ UserID, records: [...] }`) |
 | POST | `/api/arrival-checks/photos` | Upsert foto (`{ UserID, photos: [{ PalletNo, SackNo, Type, Mime, Base64 }] }`) |
 | GET | `/api/arrival-checks?palletNo=&sackNo=&limit=&offset=&updatedSince=` | Daftar record (limit 1..5000, default 500; `updatedSince` filter `UpdateTime >=`) |
@@ -162,6 +179,7 @@ token APK (Level 5 hanya GET, `/api/users` hanya Level 1). Token APK dicabut saa
 | DELETE | `/api/container-apk/:palletNo` | Hapus container APK dari daftar |
 | GET | `/api/arrival-checks/:palletNo/:sackNo` | Satu record |
 | GET | `/api/arrival-checks/:palletNo/:sackNo/photos` | Foto milik record (Type, Mime, Base64, UpdateTime) |
+| GET | `/api/Download` | Unduh container: body JSON `{ UserID, ContainerNo, Type }`; `Type: "Report"` -> PDF Report Arrival Check + Berat Awal, `Type: "Foto"` -> ZIP semua foto (`{ContainerNo}_Foto.zip`). Bisa juga lewat query `?ContainerNo=&Type=` (nilai boleh Base64 URL-safe hasil XOR salt `DOWNLOAD_SALT` dari QR APK), atau `?q=` berisi `ContainerNo=...&Type=...` terenkripsi (barcode; buat dengan `node tools/encrypt-link.js`) |
 | GET | `/api/arrival-checks/:palletNo/:sackNo/optional-defects` | Optional defect milik record |
 | GET | `/api/pallets` | Daftar palet + jumlah karung |
 | GET | `/api/container` | Container aktif: `container` (pertama) + `containers` (semua aktif) |
@@ -178,9 +196,17 @@ token APK (Level 5 hanya GET, `/api/users` hanya Level 1). Token APK dicabut saa
 | POST | `/api/users` | Tambah user (`{ UserID, Password }`); 409 bila sudah ada |
 | PUT | `/api/users/:userId` | Ubah `UserID`/`Password` user (404 bila tidak ada, 409 bila bentrok) |
 | DELETE | `/api/users/:userId` | Hapus user |
+| GET | `/api/tracelog` | Data TraceLog untuk halaman Trace Log (sesi web level 1; filter `tipe`, `q`, `limit`, `offset`) |
+| DELETE | `/api/tracelog` | Hapus semua data TraceLog (tombol "Hapus Semua"; sesi web level 1) |
+| POST | `/api/query` | Jalankan satu perintah SQL dari halaman Browser Query (`{ sql }`; sesi web level 1) |
+| GET | `/api/settings` | Pengaturan `WaNotifMulai`, `WaNotifSelesai`, `ScanWhVersion` + status WA (sesi web level 1) |
+| PUT | `/api/settings` | Simpan pengaturan (`{ WaNotifMulai, WaNotifSelesai, ScanWhVersion }`; sesi web level 1) |
 | GET | `/` | Halaman data (static dari `public/`) |
 | GET | `/api/container` (browser) | Halaman kelola container bila `Accept: text/html` |
 | GET | `/api/user` (browser) | Halaman kelola user bila `Accept: text/html` (JSON dialihkan ke `/api/users`) |
+| GET | `/TraceLog` | Halaman Trace Log (hanya level 1 / Full Akses) |
+| GET | `/BrowserQuery` | Halaman Browser Query (hanya level 1 / Full Akses) |
+| GET | `/Control` | Halaman Control: notifikasi WA & versi ScanWH (hanya level 1 / Full Akses) |
 
 ### Login operator (`GET /api/login`)
 
@@ -188,25 +214,54 @@ APK memvalidasi login ke server sebelum masuk Main Menu. Endpoint ini publik
 (tidak memerlukan `API_TOKEN`) dan memakai body JSON pada request GET:
 
 ```json
-{ "UserID": "igam", "Password": "123" }
+{ "UserID": "igam", "Password": "123", "Version": "1.0.0+1" }
 ```
 
-Response selalu HTTP 200 untuk kredensial yang diproses (kecuali body kosong ->
-400): sukses `{ "status": "Sukses", "Msg": "Login berhasil", "UserID", "Level", "LevelName", "Token", "TokenExpiresAt" }`, gagal
+`Version` adalah versi APK. Bila `LoginVersionAllowed` di `/Control` diisi,
+versi harus sama (versi penuh `1.0.0+1`, atau tanpa akhiran build `1.0.0`);
+kosong = semua versi boleh. Response selalu HTTP 200 untuk kredensial yang
+diproses (kecuali body kosong -> 400): sukses
+`{ "status": "Sukses", "VersionAllowed": true, "Msg": "Login berhasil" }`,
+versi ditolak `{ "status": "Gagal", "VersionAllowed": false,
+"Msg": "Program anda belum Update,, tidak bisa login" }`, akun gagal
 `{ "status": "Gagal", "Msg": "Password Salah" }` atau
 `{ "status": "Gagal", "Msg": "User tidak ditemukan" }`. APK membandingkan
-`status` secara case-insensitive. Akun dicek ke tabel `Users`.
-APK menyimpan `Token` dan mengirimnya sebagai `Authorization: Bearer <Token>`; HTTP 401 = login ulang.
-`POST /api/logout` mencabut token.
+`status` secara case-insensitive dan membaca `VersionAllowed`.
+Akun dicek ke tabel `Users`.
+Sesi 4 jam disimpan di sisi APK; tidak ada endpoint tambahan.
 
 ### Penanda IsArrivalCheck
 
 `Containers.IsArrivalCheck` menjadi 1 hanya jika semua 20 karung container sudah
 diisi Standard (`ngNetoQty` dan `ngNetoKg` terisi); kurang dari 20 tetap 0. Status
 dihitung ulang setiap `POST /api/arrival-checks`.
-`GET /api/listing-pallets` hanya mengirim container yang masih 0 (baik dari master list
-maupun `Continers_apk`), sehingga APK tidak menerima container yang sudah arrival check.
+`GET /api/listing-pallets` tidak menyaring `IsArrivalCheck`: container yang sudah
+selesai Arrival Check tetap dikirim ke APK selama `Containers.IsActive = 1`
+(baik dari master list maupun `Continers_apk`).
 Halaman kelola container (`/api/container` di browser) menampilkan status ini per container.
+
+### Notifikasi WhatsApp Mulai/Selesai
+
+Dikirim saat `POST /api/arrival-checks`:
+- **Mulai**: container yang sebelumnya belum punya karung sama sekali menerima
+  karung pertamanya. Pesan: `ContainerNo <No> Telah memulai Arrival Check`.
+- **Selesai**: `Containers.IsArrivalCheck` berubah dari 0 ke 1 (20/20 Standard).
+  Pesan: `ContainerNo <No> Telah Selesai Arrival Check, anda dapat melihat detail
+  pada https://apiwh.saprodi.click/Main`.
+Nomor penerima diatur di halaman `/Control` (List Nomor Notifikasi Mulai/Selesai,
+dipilih dari `Users.WhatappsNo`). Pengiriman memakai token **Fonnte**
+(`App_Settings.FonnteToken`, `GET https://api.fonnte.com/send?token=&target=&message=`);
+bila token kosong tetapi `WA_TOKEN`/`WA_PHONE_NUMBER_ID` diisi, dipakai WhatsApp
+Cloud API (Meta). Pengiriman berjalan di latar belakang (tidak menahan respons
+APK); kegagalan hanya dicatat di console.
+
+### Validasi versi ScanWH
+
+Bila `ScanWhVersion` diisi di `/Control`, `POST /api/arrival-checks`,
+`POST /api/arrival-checks/photos`, dan `POST /api/listing-pallets` menolak
+request (HTTP 400) saat versi APK tidak sama dengan versi wajib. Versi APK dibaca
+dari header `X-ScanWH-Version` atau field body `AppVersion`/`Version`. Kosong =
+validasi mati.
 
 ### Panduan GET, push (POST), dan CRUD melalui UI
 
@@ -295,8 +350,11 @@ berikut:
   mengaktifkan/menonaktifkan banyak container sekaligus.
 - **Kelola user:** halaman `http://<alamat-server>:8080/MasterUsers` atau
   `http://<alamat-server>:8080/api/user` (browser) untuk
-  menambah user dan mengatur password. Daftar user tidak menampilkan password;
-  edit mengirim password baru lewat `PUT /api/users/:userId`.
+  menambah user dan mengatur password. Grid user tidak menampilkan password,
+  tetapi `GET /api/users` ikut mengembalikan `Password` agar form Edit/Password
+  terisi otomatis (nilai di TraceLog tetap disamarkan `***`). Saat menambah user,
+  UserID, Password, dan No. WhatsApp wajib diisi; edit mengirim password lewat
+  `PUT /api/users/:userId`.
 - **Login halaman web:** `http://<alamat-server>:8080/login` (wajib sebelum membuka
   halaman web). Setelah login langsung masuk ke **`/Main`** (dashboard gudang);
   `next` hanya dipakai bila halaman yang dituju sebelumnya memang memintanya.
@@ -304,7 +362,8 @@ berikut:
   (HttpOnly, 4 jam); logout lewat `POST /logout`. Halaman memakai tabel `Users`
   yang sama dengan login APK. Menu bar di topbar (tombol **Menu**, bisa
   hide/show, tersimpan di localStorage) berisi tautan Main Gudang, Master Containers,
-  Container APK, Master Users, Data Arrival Check, dan Logout.
+  Container APK, Data Arrival Check, sub menu **Tools Admin** (Master Users,
+  Trace Log, Browser Query; hanya untuk level 1), dan Logout.
 - **Main Gudang:** halaman `http://<alamat-server>:8080/Main` (wajib login;
   `/home` dan `/dashboard` dialihkan ke sini). Menampilkan KPI (total container,
   aktif, arrival check selesai/belum, menunggu approval APK, total Berat Awal),
@@ -323,24 +382,18 @@ berikut:
   Data Arrival Check hanya ditampilkan; pembuatan/pembaruan dilakukan lewat
   `POST /api/arrival-checks` dari APK atau klien API. Tidak ada endpoint DELETE.
 
-`/api/*` (kecuali `/api/health`, `/api/login`, `/api/session`) menerima **salah satu**:
-sesi login halaman web (cookie `scanwh_session` dari `/login`) atau token API
-(`Authorization: Bearer <token>` / `X-Api-Token`, dipakai APK). Jadi halaman web yang sudah
-login tidak perlu token. `public/auth.js` (`ScanWHAuth.apiFetch`) tetap ada untuk halaman lama
-(`index.html`, `container.html`): bila server menjawab 401, browser meminta token sekali lalu
-menyimpannya di localStorage (`scanwh.apiToken`).
+UI halaman web (Master Containers, Master Users) wajib login lewat `/login`
+(cookie sesi). UI belum mengirim header token API: bila `API_TOKEN` diisi,
+permintaan API dari UI akan menerima 401 sampai UI ditambah dukungan input/token.
+Jangan menonaktifkan token untuk jaringan yang tidak tepercaya hanya agar UI bisa
+memuat data.
 
 ### Aturan validasi (di `src/app.js`)
 - `PalletNo`: wajib, di-trim, uppercase, maks 11 karakter.
 - `SackNo`: integer 1..20.
-- Field Qty: bilangan bulat 0..2147483647; field Kg: angka 0..99999999.99; hanya angka
-  JSON atau teks angka desimal; kosong/null => `NULL`. Selain itu 400.
-- `UpdateTime`/`Addtime`/`updatedSince`: `YYYY-MM-DD HH:mm[:ss[.fff]]` atau ISO; tanggal
-  mustahil ditolak 400; zona `Z`/`+hh:mm` dikonversi ke waktu lokal server (`TZ`);
-  default sekarang. `Addtime` tidak ikut di-update saat upsert ulang.
-- `limit` 1..5000 (default 500), `offset` 0..1000000; selain bilangan bulat => 400.
-- POST record + optional defect + sync `IsArrivalCheck` berjalan dalam satu transaksi.
-- Optional defect dengan `qty` dan `kg` null/kosong => baris defect itu dihapus.
+- Field Qty: angka >= 0 dan integer; field Kg: angka >= 0; kosong => `NULL`.
+- `UpdateTime`/`Addtime`: format `YYYY-MM-DD HH:mm:ss` atau ISO `T`; default sekarang.
+  `Addtime` tidak ikut di-update saat upsert ulang.
 - Nama optional defect: maks 64 karakter, hanya `A-Za-z0-9 ._-/&()`, wajib.
 - Foto: `Type` 1..64 karakter `[A-Za-z0-9 ._\-/&()]` (boleh nama optional defect), Mime hanya `image/jpeg|png|webp`,
   Base64 valid, ukuran <= `PHOTO_MAX_BYTES`.
@@ -377,11 +430,22 @@ menyimpannya di localStorage (`scanwh.apiToken`).
     di-scroll dengan teks tipe di tengah kolom child-nya; kolom Karung tetap
     (sticky) saat grid digeser kanan/kiri. Panel gambar tampil di kanan grid;
     hanya satu gambar tampil dan membuka gambar lain menutup yang sebelumnya.
-  - Hapus container memakai konfirmasi dua kali dan ikut menghapus foto +
-    optional defect miliknya.
+   - Hapus container memakai konfirmasi dua kali dan ikut menghapus foto +
+     optional defect miliknya.
+- **Halaman Trace Log** (`/TraceLog`, hanya level 1): tabel `TraceLog` terbaru
+  lebih dulu (ID, Waktu, Tipe, Deskripsi), filter tipe GET/PUSH/UPDATE/DELETE,
+  pencarian isi log, pilihan limit 100–1000, paging, dan panel detail saat baris
+  diklik. Tombol **Hapus Semua** (konfirmasi dua kali) menghapus seluruh data
+  TraceLog. Ini fitur **UI web** (tampilan), bukan endpoint untuk APK.
+- **Halaman Browser Query** (`/BrowserQuery`, hanya level 1): editor SQL
+  (Ctrl+Enter menjalankan) dan tabel hasil dinamis untuk SELECT; perintah lain
+  menampilkan jumlah baris terpengaruh; error SQL ditampilkan di halaman. Perintah
+  `USE` ditolak agar database koneksi pool tidak berubah. Ini fitur **UI web**,
+  bukan endpoint untuk APK.
 - Status koneksi DB (health) di kanan atas, refresh tiap 30 detik.
 - Opsional "Muat ulang otomatis tiap 10 detik".
-- Token API: lihat `public/auth.js`; semua fetch UI lewat `window.ScanWHAuth.apiFetch`.
+- UI belum mengirim token. Jika `API_TOKEN` diisi, halaman akan 401 — untuk
+  sementara kosongkan token atau tambahkan input token di UI (belum dibuat).
 
 ## Alur Data dari Aplikasi Flutter
 - Aplikasi (Setting) diisi URL API + token, lalu setiap simpan/autosave Arrival
@@ -555,4 +619,140 @@ Entri ditandai `[AI]` ditulis oleh asisten AI (opencode). Tanggal format `YYYY-M
   Halaman Master Users hanya untuk level 1; menu User disembunyikan untuk level 2
   dan 5; level 5 hanya boleh GET (POST/PUT/DELETE dari sesi web ditolak 403) dan
   kontrol edit disembunyikan di UI.
+- [AI] 2026-12-14: Halaman `/ContainerApk`: kolom **Sudah ada di DB** ditambahkan
+  (Ya/Tidak berdasarkan keberadaan Container No di tabel `Containers`), kolom
+  **Diperbarui** dihapus; bila sudah ada di DB maka tombol **Approve** tidak
+  ditampilkan dan kolom **Approval** berisi `-`.
+- [AI] 2026-12-14: Halaman admin baru `/TraceLog` dan `/BrowserQuery` (menu hanya
+  tampil untuk level 1 / Full Akses, halaman & endpoint menolak level lain):
+  `GET /api/tracelog` (filter tipe GET/PUSH/UPDATE/DELETE, pencarian isi, limit/offset)
+  menampilkan tabel TraceLog dengan detail per baris, dan `POST /api/query`
+  menjalankan satu perintah SQL dari editor (hasil tabel dinamis, BLOB diringkas,
+  error SQL ditampilkan). Perintah `USE` ditolak agar database koneksi pool tidak berubah.
+- [AI] 2026-12-14: Penegasan: `/TraceLog` dan `/BrowserQuery` adalah fitur **UI web**
+  (tampilan), bukan untuk APK/klien API. `/api/tracelog` dan `/api/query` hanya
+  menerima sesi web level 1 (tanpa sesi level 1 -> 403), menu disembunyikan untuk
+  level lain, dan halaman HTML-nya tidak bisa diakses langsung tanpa level 1.
+- [AI] 2026-12-14: Request ke `/api/tracelog` (halaman Trace Log) dan `/api/query`
+  (halaman Browser Query) tidak lagi dicatat ke tabel `TraceLog`
+  (`TRACE_SKIP_PATHS` di middleware pencatat).
+- [AI] 2026-12-14: Halaman `/TraceLog`: tombol **Hapus Semua** (konfirmasi dua kali)
+  memanggil `DELETE /api/tracelog` untuk menghapus seluruh data TraceLog; GET
+  `/api/session` yang dipanggil halaman `/TraceLog` tidak dicatat ke TraceLog.
+- [AI] 2026-12-14: GET `/api/session` dari halaman `/BrowserQuery` juga tidak
+  dicatat ke TraceLog.
+- [AI] 2026-12-14: `/MasterContainers`: field **User / Operator** pada modal
+  Tambah dan Edit diisi nama user sesi login (`/api/session`) dan dinonaktifkan
+  (`disabled`, tidak bisa diedit).
+- [AI] 2026-12-14: `/BrowserQuery`: card **Hasil** punya tombol **Copy** (aktif
+  bila ada baris hasil) untuk menyalin header + baris sebagai teks tab-separated
+  (CRLF) siap ditempel di Excel; nilai NULL menjadi sel kosong dan BLOB diringkas.
+- [AI] 2026-12-14: `/MasterContainers`: tombol **Muat Ulang** juga memuat ulang
+  card **Detail Container** bila sedang terbuka.
+- [AI] 2026-12-14: Menu bar: Master Users, Trace Log, dan Browser Query dipindah
+  ke sub menu **Tools Admin** yang buka/tutup halus (transisi 0.5 detik) saat
+  kursor hover dan bisa diklik untuk buka/tutup; sub menu disembunyikan untuk
+  level selain 1.
+- [AI] 2026-12-15: Kolom `Users.WhatappsNo` (VARCHAR 20, opsional, dinormalisasi
+  ke `62...`): migrasi startup, CRUD `/api/users`, serta form dan kolom di
+  halaman Master Users.
+- [AI] 2026-12-15: Notifikasi WhatsApp Cloud API (Meta) untuk Arrival Check:
+  pesan Mulai saat karung pertama container disimpan dan Selesai saat
+  `IsArrivalCheck` berubah 0 -> 1. Pengirim di `src/whatsapp.js`, konfigurasi
+  `.env` `WA_TOKEN`/`WA_PHONE_NUMBER_ID`/`WA_API_VERSION`, nomor penerima diatur
+  di halaman `/Control`. Pengiriman tidak menahan respons APK.
+- [AI] 2026-12-15: Tabel `App_Settings` + endpoint `GET/PUT /api/settings` dan
+  halaman `/Control` (sub menu Tools Admin, level 1) untuk mengatur nomor
+  notifikasi Mulai/Selesai dan versi ScanWH wajib.
+- [AI] 2026-12-15: Validasi versi ScanWH pada push/save APK: bila
+  `ScanWhVersion` diisi, `POST /api/arrival-checks`, `POST /api/arrival-checks/photos`,
+  dan `POST /api/listing-pallets` menolak (HTTP 400) versi APK yang tidak sama
+  persis dengan versi wajib (header `X-ScanWH-Version` atau body
+  `AppVersion`/`Version`).
+- [AI] 2026-12-15: `GET /api/login` menerima `Version` dan membalas
+  `VersionAllowed`: bila `LoginVersionAllowed` di `/Control` diisi, hanya versi
+  itu (atau versi tanpa akhiran build) yang boleh login; kosong = semua boleh.
+  Versi ditolak dibalas `{ status: "Gagal", VersionAllowed: false,
+  Msg: "Program anda belum Update,, tidak bisa login" }`.
+- [AI] 2026-12-15: Kolom `Users.FonnteTokenWA` (VARCHAR 100, opsional): migrasi
+  startup, diterima CRUD `/api/users` (PUT tanpa field = tidak berubah, string
+  kosong = hapus), dan input di modal Master Users. Token tidak dikembalikan API
+  (hanya `HasFonnteToken` 0/1 untuk indikator di grid).
+- [AI] 2026-12-15: Halaman `/Control`: nomor notifikasi Mulai/Selesai dipilih lewat
+  daftar centang (boleh lebih dari satu nomor) yang diambil dari `Users.WhatappsNo`;
+  nomor tersimpan yang sudah tidak ada di tabel Users tetap ditampilkan (ditandai)
+  agar tidak hilang diam-diam. Nilai tetap disimpan sebagai teks dipisah koma.
+- [AI] 2026-12-15: Halaman `/Control`: daftar centang diganti grid pindah
+  (atas = nomor tersedia + tombol **Add**, bawah = nomor sudah dimasukkan +
+  tombol **Hapus**), label menjadi "List Nomor Notifikasi Mulai/Selesai", dan
+  input **Token Fonnte WA** (`App_Settings.FonnteToken`). Pengiriman notifikasi
+  memakai Fonnte (`https://api.fonnte.com/send?token=&target=&message=`) bila
+  token diisi; fallback ke WhatsApp Cloud API (Meta) bila token kosong dan
+  `WA_TOKEN`/`WA_PHONE_NUMBER_ID` dikonfigurasi. Isi pesan mengikuti contoh APK:
+  `ContainerNo <No> Telah memulai Arrival Check` dan `ContainerNo <No> Telah
+  Selesai Arrival Check, anda dapat melihat detail pada
+  https://apiwh.saprodi.click/Main`.
+- [AI] 2026-12-15: Halaman `/Control`: Token Fonnte WA (baris pertama) dan kedua
+  grid List Nomor Notifikasi dipindah ke card baru **Notifikasi Setting**; tombol
+  **Simpan**/**Muat Ulang** dipindah ke pojok kanan atas card itu (card **Versi
+  ScanWH** hanya berisi input versi).
+- [AI] 2026-12-15: `/MasterUsers`: `GET /api/users` mengembalikan `Password`
+  (grid tetap tidak menampilkannya) agar form **Edit/Password** terisi otomatis
+  dari `Users.Password`; saat **Tambah**, kolom UserID, Password, dan No.
+  WhatsApp wajib diisi (validasi browser + pesan error).
+- [AI] 2026-12-15: `FonnteTokenWA`/`FonnteToken` tetap opsional: validasi "tidak
+  boleh mengandung spasi" dihapus (hanya trim dan batas 100 karakter), sehingga
+  pesan error itu tidak muncul lagi.
+- [AI] 2026-12-15: Perbaikan `/MasterUsers`: submit form memakai isi textbox
+  Token Fonnte (`fonnteTokenInput.value`), bukan elemen input; sebelumnya saat
+  textbox kosong token tersimpan sebagai `[object Object]`. Data lama yang
+  terlanjur `[object Object]` bisa dibersihkan:
+  `UPDATE Users SET FonnteTokenWA = NULL WHERE FonnteTokenWA = '[object Object]';`
+- [AI] 2026-12-15: `GET /api/Download` (body JSON `{ UserID, ContainerNo, Type }`,
+  query juga diterima): `Type: "Report"` mengembalikan PDF (`application/pdf`,
+  `{ContainerNo}_Report.pdf`) berisi Report Arrival Check (landscape, 20 baris,
+  semua defect + optional, Check by, QR + logo) dan Report Berat Awal (portrait);
+  `Type: "Foto"` mengembalikan ZIP (`{ContainerNo}_Foto.zip`) berisi semua foto
+  container dengan nama `{ContainerNo}/{SackNo}_{Type}.{ext}` (setara tombol
+  Download di `/MasterContainers`). Pembuat PDF/ZIP di `src/download.js`
+  (dependency baru `pdfkit`; QR memakai vendor `qrcode.js`).
+- [AI] 2026-12-15: `GET /api/Download` diuji dengan data asli container
+  CXRU1589061: ZIP 96 foto ±14,8 MB dan PDF 2 halaman berhasil. URL siap
+  dijadikan barcode/QR (langsung mengunduh saat di-scan):
+  `http://<server>:8080/api/Download?ContainerNo=<No>&Type=Foto|Report`
+  (query didukung; `UserID` tidak wajib; butuh `API_TOKEN` kosong).
+- [AI] 2026-12-15: QR Code dihapus dari Report Arrival Check di **kedua** tempat:
+  PDF `/api/Download` (`src/download.js`) dan halaman web `/DataArrival`
+  (`public/data-arrival.js`). Footer report tinggal "Check by" + garis tanda
+  tangan; `vendor/qrcode.js` tidak lagi dimuat halaman data dan style barcode-nya
+  dihapus.
+- [AI] 2026-12-15: Parameter `q` terenkripsi untuk `/api/Download` (dipakai
+  barcode): `src/linkcrypt.js` (AES-256-GCM, kunci scrypt dari salt
+  `DOWNLOAD_SALT` default `M@rl`, hasil base64url); isi `q` adalah query string
+  `ContainerNo=...&Type=...` yang didekripsi server. `q` salah/salt beda -> 400.
+  Generator: `node tools/encrypt-link.js "ContainerNo=CXRU1589061&Type=Report"`
+  mencetak `q` dan contoh URL.
+- [AI] 2026-12-17: `/api/Download` menerima parameter QR dari APK: seluruh query
+  string mentah tanpa `=` di-decode Base64 URL-safe (padding opsional) lalu XOR
+  per byte dengan salt `DOWNLOAD_SALT` (default `M@rl`, diulang) menjadi
+  `ContainerNo=<no>&Type=<Foto|Report>` (`decodeXorPayload` di
+  `src/linkcrypt.js`). Decode/format salah -> 400 `Parameter tidak valid`;
+  container tanpa data/foto -> 404 `Record tidak ditemukan`. Parameter `q`
+  (AES) dan query `?ContainerNo=&Type=` tetap didukung. Round-trip encode APK ->
+  decode server diuji untuk Type Foto dan Report. Bila `API_TOKEN` diisi, URL QR
+  tetap kena auth (tidak bisa dibuka dari browser/HP lain tanpa token); saat ini
+  token kosong.
+- [AI] 2026-12-17: Format QR APK diubah (menggantikan format seluruh query string
+  mentah di atas): URL menjadi `?ContainerNo=<encoded>&Type=<encoded>` dan tiap
+  nilai di-decode terpisah (Base64 URL-safe tanpa padding -> XOR salt). Hasil
+  decode dipakai bila valid untuk field (ContainerNo 1-11 alfanumerik, Type
+  Foto/Report); selain itu nilai asli dipakai, sehingga query biasa dan `q`
+  (AES) tetap berjalan. Parameter hilang/tidak valid -> 400 `Parameter tidak
+  valid`; container tanpa data/foto -> 404 `Record tidak ditemukan`. Round-trip
+  per nilai dan ketiga mode (QR, plain, `q`) diuji.
+- [AI] 2026-12-17: `GET /api/listing-pallets` tidak lagi menyaring
+  `IsArrivalCheck = 0`: filter dihapus dari master list dan `Continers_apk`,
+  jadi container yang sudah selesai Arrival Check tetap ditarik APK asalkan
+  `Containers.IsActive = 1` (filter aktif tetap). Kolom `IsArrivalCheck` tidak
+  lagi wajib ada di `PALLET_LIST_TABLE`.
 

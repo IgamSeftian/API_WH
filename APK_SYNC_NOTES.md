@@ -6,10 +6,8 @@ Gunakan dokumen ini sebagai kontrak saat menambahkan atau memperbaiki sinkronisa
 
 - Simpan `baseUrl` dan token di pengaturan APK. Contoh format: `http://192.168.1.10:8080` tanpa slash di akhir.
 - Port standar dari `.env` adalah `8080`. Untuk server lokal yang sedang dijalankan pada port alternatif, gunakan port yang ditampilkan oleh server (saat ini `18080`).
-- `GET /api/health`, `GET /api/login`, dan `POST /api/logout` tidak membutuhkan token. Semua endpoint lain di bawah `/api` **wajib** token.
-- Token didapat dari `GET /api/login` (field `Token`), bukan diketik operator. Kirim header `Authorization: Bearer <Token>` pada setiap request API lain. Jangan menaruh token di URL atau log.
-- Bila request API dijawab **HTTP 401**, token sudah kedaluwarsa/dicabut: hapus token tersimpan dan kembali ke layar login.
-- `API_TOKEN` bersama dari `.env` server masih diterima sebagai token (masa transisi APK lama), tapi APK baru tidak perlu menyimpannya.
+- `GET /api/health` tidak membutuhkan token. Endpoint lain di bawah `/api` membutuhkan token hanya jika `API_TOKEN` di server diisi.
+- Jika token aktif, kirim header `Authorization: Bearer <token>` pada setiap request API selain health. Jangan menaruh token di URL atau log.
 - APK dan server harus dapat saling menjangkau di jaringan. Jangan hardcode `127.0.0.1` sebagai alamat server di APK; pada HP, alamat itu menunjuk ke HP sendiri.
 - Dokumen panduan ini juga tersedia dari server di `GET /api/apk-sync-notes` sebagai Markdown. Endpoint itu mengikuti autentikasi API jika token diaktifkan.
 
@@ -21,25 +19,17 @@ Sebelum masuk Main Menu, APK memvalidasi akun ke server. Endpoint ini publik (ti
 GET /api/login
 Content-Type: application/json
 
-{ "UserID": "igam", "Password": "123" }
+{ "UserID": "igam", "Password": "123", "Version": "1.0.0+1" }
 ```
 
-- Sukses:
-  ```json
-  {
-    "status": "Sukses", "Msg": "Login berhasil",
-    "UserID": "igam", "Level": 1, "LevelName": "Full Akses",
-    "Token": "<64 karakter hex>", "TokenExpiresAt": "2027-01-13 10:00:00"
-  }
-  ```
-  Simpan `Token` (dan `TokenExpiresAt`) di penyimpanan aman APK, lalu kirim `Authorization: Bearer <Token>` di semua request berikutnya.
-- Gagal: `{ "status": "Gagal", "Msg": "Password Salah" }` atau `{ "status": "Gagal", "Msg": "User tidak ditemukan" }`.
+- Sukses: `{ "status": "Sukses", "VersionAllowed": true, "Msg": "Login berhasil" }`.
+- Versi ditolak: `{ "status": "Gagal", "VersionAllowed": false, "Msg": "Program anda belum Update,, tidak bisa login" }`.
+- Akun gagal: `{ "status": "Gagal", "Msg": "Password Salah" }` atau `{ "status": "Gagal", "Msg": "User tidak ditemukan" }`.
+- `Version` = versi APK (`AppInfo.version`). Versi yang disetujui diatur admin di halaman web `/Control`; bila kosong semua versi boleh. Versi penuh (`1.0.0+1`) atau tanpa akhiran build (`1.0.0`) dicocokkan.
 - Bandingkan `status` secara case-insensitive (`Sukses`/`sukses`). Pesan error dibaca dari `Msg` (fallback `msg`/`message`/`error`).
 - Timeout 10 detik. Bila jaringan gagal, tolak login dan minta operator coba lagi.
 - Akun tersimpan di tabel `Users` di server; akun default `igam/123` dibuat saat tabel masih kosong.
-- Token berlaku `APK_TOKEN_TTL_DAYS` hari (default 30). Token langsung tidak berlaku bila user dihapus atau data user (UserID/password/level) diubah dari menu Master Users.
-- Hak akses mengikuti `Level` user: Level 5 hanya boleh GET (POST/PUT/DELETE dijawab 403); hanya Level 1 yang boleh memanggil `/api/users`.
-- Logout: `POST /api/logout` dengan header `Authorization: Bearer <Token>` untuk mencabut token, lalu hapus token di APK.
+- Setelah sukses, sesi 4 jam disimpan di APK (SharedPreferences). Setelah 4 jam operator harus login lagi; tidak ada endpoint server untuk sesi.
 
 ## Urutan saat mulai sinkronisasi
 
@@ -56,7 +46,7 @@ Content-Type: application/json
 ```http
 GET /api/container
 Accept: application/json
-Authorization: Bearer <Token>   # Token dari GET /api/login
+Authorization: Bearer <token>   # hanya bila API_TOKEN aktif
 ```
 
 Contoh respons:
@@ -95,7 +85,7 @@ pengelolaan daftar dan pemilihan container aktif dilakukan melalui UI web
 ```http
 GET /api/listing-pallets
 Accept: application/json
-Authorization: Bearer <Token>   # Token dari GET /api/login
+Authorization: Bearer <token>   # hanya bila API_TOKEN aktif
 ```
 
 Contoh respons:
@@ -170,7 +160,7 @@ Gunakan `POST /api/arrival-checks` untuk membuat record baru atau mengirim perub
 ```http
 POST /api/arrival-checks
 Content-Type: application/json
-Authorization: Bearer <Token>   # Token dari GET /api/login
+Authorization: Bearer <token>   # hanya bila API_TOKEN aktif
 ```
 
 Contoh body:
@@ -205,13 +195,10 @@ Aturan penting untuk sinkronisasi:
 - `SackNo` harus integer 1–20. Container/Pallet wajib diisi dan maksimal 11 karakter.
 - POST bersifat snapshot untuk field Qty/Kg tetap. Field yang tidak disertakan akan disimpan sebagai `null`. Karena itu APK harus mengirim **snapshot lengkap** record, bukan hanya field yang berubah.
 - `grossKg` adalah pengecualian: jika tidak dikirim atau bernilai `null`, nilai server yang sudah ada dipertahankan. Kirim angka untuk mengubahnya.
-- `Addtime` tidak berubah saat record di-upsert ulang. `UpdateTime` boleh dikirim dengan format `YYYY-MM-DD HH:mm:ss` atau ISO 8601; bila tidak dikirim, server memakai waktu saat ini. Waktu tanpa zona dianggap waktu lokal server (WIB). Waktu dengan zona (`2026-12-07T02:30:00Z`, `...+07:00`) dikonversi ke waktu lokal server, jadi `toUtc().toIso8601String()` aman dipakai. Tanggal mustahil (mis. bulan 13) ditolak 400.
-- Qty wajib bilangan bulat 0–2147483647 dan Kg angka 0–99999999.99, dikirim sebagai angka JSON (teks angka seperti `"0.5"` juga diterima). Nilai di luar itu ditolak 400.
-- Optional defect dikirim dalam object `optionalDefects`, misalnya `{ "TNF": { "qty": 1, "kg": 0.1 } }`. GET dahulu dan gabungkan perubahan lokal dengan object dari server sebelum mengirim. Untuk **menghapus** satu optional defect di server, kirim key tersebut dengan `qty` dan `kg` bernilai `null` (mis. `{ "TNF": { "qty": null, "kg": null } }`). Key yang tidak dikirim sama sekali tidak dihapus.
-- Record, optional defect, dan status container disimpan dalam satu transaksi. Bila respons bukan sukses, tidak ada bagian payload yang tersimpan, jadi aman dikirim ulang utuh.
+- `Addtime` tidak berubah saat record di-upsert ulang. `UpdateTime` boleh dikirim dengan format `YYYY-MM-DD HH:mm:ss` atau ISO 8601; bila tidak dikirim, server memakai waktu saat ini.
+- Optional defect dikirim dalam object `optionalDefects`, misalnya `{ "TNF": { "qty": 1, "kg": 0.1 } }`. GET dahulu dan gabungkan perubahan lokal dengan object dari server sebelum mengirim. API saat ini bisa menambah/memperbarui optional defect, tetapi belum menyediakan penghapusan satu optional defect dari server; jangan menganggap key yang tidak dikirim otomatis terhapus.
 - Server belum melakukan pemeriksaan konflik versi. Bila ada edit dari beberapa perangkat, lakukan GET terbaru, gabungkan dengan edit lokal berdasarkan `(PalletNo, SackNo)`, lalu POST snapshot lengkap. Jangan menimpa data server dengan cache lama tanpa merge.
-- Respons sukses berisi `ok: true`, `count`, `affectedRows`, `optionalDefects` (jumlah defect yang disimpan), `optionalAffectedRows`, dan `optionalDefectsDeleted`.
-- Angka Kg (`grossKg`, `ngNetoKg`, `kg` optional defect) di respons GET berupa angka JSON (`17.9`), bukan teks. Baca sebagai `num` lalu `toDouble()` di Dart.
+- Respons sukses berisi `ok: true`, `count`, `affectedRows`, `optionalDefects`, dan `optionalAffectedRows`.
 
 ## POST foto
 
@@ -220,7 +207,7 @@ Kirim foto lewat endpoint terpisah setelah foto tersedia di perangkat. Satu item
 ```http
 POST /api/arrival-checks/photos
 Content-Type: application/json
-Authorization: Bearer <Token>   # Token dari GET /api/login
+Authorization: Bearer <token>   # hanya bila API_TOKEN aktif
 ```
 
 Contoh body:
@@ -243,6 +230,21 @@ Contoh body:
 `Mime` yang didukung: `image/jpeg`, `image/png`, `image/webp`. `Type` panjang 1–64 karakter dan boleh berisi huruf, angka, spasi, `.`, `_`, `-`, `/`, `&`, `(`, `)` (mis. `awal`, `neto`, `mg`, atau nama optional defect `TNF`). Batas default ukuran foto setelah decode adalah 8 MB per foto. Server juga menerima Data URL di field Base64, tetapi lebih baik APK mengirim Base64 tanpa prefix dan mengisi `Mime`.
 
 Respons sukses berisi `ok: true`, `count`, dan `affectedRows`. Foto dapat dibaca kembali dari `GET /api/arrival-checks/:palletNo/:sackNo/photos`, yang mengembalikan array foto dengan `Type`, `Mime`, `Base64`, dan `UpdateTime`.
+
+## Validasi versi ScanWH
+
+Bila admin mengisi **Versi ScanWH Wajib** di halaman web `/Control`, server
+menolak save/push dari APK yang versinya tidak sama persis. Kirim versi APK di
+header `X-ScanWH-Version` (atau field body `AppVersion`) pada:
+
+- `POST /api/arrival-checks`
+- `POST /api/arrival-checks/photos`
+- `POST /api/listing-pallets`
+
+Respons penolakan: HTTP `400` dengan
+`{ "ok": false, "error": "Versi ScanWH tidak sesuai (...)" }`. Tampilkan pesan
+`error` dan minta operator memperbarui APK; jangan retry otomatis. Jika
+pengaturan versi kosong, validasi tidak aktif.
 
 ## Perilaku offline dan antrean
 

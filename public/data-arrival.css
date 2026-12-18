@@ -110,9 +110,6 @@
 .report-footer { margin-top: 10px; font-size: 12px; display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
 .report-checkby { display: flex; flex-direction: column; gap: 2px; }
 .report-checkby .checkby-name { margin-left: 62px; }
-.report-barcode-box { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 5px 8px; border: 1px solid #334155; border-radius: 3px; max-width: 260px; }
-.report-qr { display: block; width: 120px; height: 120px; }
-.report-barcode-caption { font-size: 8px; letter-spacing: .6px; text-align: center; word-break: break-all; }
 .dotted { display: inline-block; min-width: 110px; border-bottom: 1px dotted #334155; }
 .three-selects { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; }
 .three-selects label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 600; color: var(--muted); }

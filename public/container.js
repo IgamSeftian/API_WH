@@ -29,6 +29,7 @@ const photoViewerClose = document.getElementById('photoViewerClose');
 let containers = [];
 let editingNo = null;
 let detailContainerNo = null;
+let sessionUserId = '';
 const photoCache = new Map();
 
 const PHOTO_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21 19V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2ZM8.5 13.5l2.5 3 3.5-4.5 4.5 6H5l3.5-4.5Z"/></svg>';
@@ -56,7 +57,7 @@ function escapeHtml(value) {
 }
 
 async function request(path, options = {}) {
-  const response = await window.ScanWHAuth.apiFetch(path, {
+  const response = await fetch(path, {
     ...options,
     headers: { Accept: 'application/json', ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...options.headers },
   });
@@ -131,12 +132,24 @@ async function loadContainers() {
   }
 }
 
-function openContainerModal(item = null) {
+// User / Operator di modal Tambah/Edit selalu nama user sesi login (tidak bisa diedit).
+async function loadSessionUser() {
+  try {
+    const response = await fetch('/api/session', { headers: { Accept: 'application/json' }, cache: 'no-store' });
+    const body = await response.json();
+    if (body && body.loggedIn) sessionUserId = body.userId || '';
+  } catch {
+    sessionUserId = '';
+  }
+}
+
+async function openContainerModal(item = null) {
+  if (!sessionUserId) await loadSessionUser();
   editingNo = item ? item.ContainerNo : null;
   form.reset();
+  userIdInput.value = sessionUserId;
   if (item) {
     containerNoInput.value = item.ContainerNo;
-    userIdInput.value = item.UserID;
     formTitle.textContent = `Edit ${item.ContainerNo}`;
     saveButton.textContent = 'Simpan Perubahan';
     cancelButton.hidden = false;
@@ -198,7 +211,11 @@ containerModal.addEventListener('click', (event) => {
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && !containerModal.hidden) closeContainerModal();
 });
-document.getElementById('refreshButton').addEventListener('click', loadContainers);
+document.getElementById('refreshButton').addEventListener('click', async () => {
+  await loadContainers();
+  // Card Detail Container yang sedang terbuka ikut dimuat ulang.
+  if (detailContainerNo) await openDetail({ ContainerNo: detailContainerNo });
+});
 
 function hidePhotoViewer() {
   photoViewer.hidden = true;
