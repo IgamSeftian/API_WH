@@ -9,6 +9,7 @@ const {
 } = require('./whatsapp');
 const { createReportPdf, createPhotosZip } = require('./download');
 const { decryptPayload, decodeXorPayload } = require('./linkcrypt');
+const { createDoc } = require('./docimport');
 
 const app = express();
 
@@ -217,6 +218,10 @@ app.get('/BrowserQuery', requirePageLevel([1]), (req, res) => {
 app.get('/Control', requirePageLevel([1]), (req, res) => {
   res.sendFile(path.join(__dirname, '..', 'public', 'control.html'));
 });
+// Halaman Doc Import: buat surat impor (.doc) dari template surat contoh.
+app.get('/DocImport', requirePageLogin, (req, res) => {
+  res.sendFile(path.join(__dirname, '..', 'public', 'doc-import.html'));
+});
 // Alias lama / halaman data direktori: arahkan ke /DataArrival.
 app.get('/', requirePageLogin, (req, res) => {
   res.redirect(302, '/DataArrival');
@@ -235,7 +240,7 @@ app.get('/api/user', (req, res, next) => {
 });
 // Halaman HTML yang tidak boleh diakses langsung lewat express.static
 // (harus lewat URL ber-login / level di atas).
-const PROTECTED_PAGES = ['main.html', 'container.html', 'user.html', 'container-apk.html', 'data-arrival.html', 'tracelog.html', 'browser-query.html', 'control.html'];
+const PROTECTED_PAGES = ['main.html', 'container.html', 'user.html', 'container-apk.html', 'data-arrival.html', 'tracelog.html', 'browser-query.html', 'control.html', 'doc-import.html'];
 const LEVEL_ONE_PAGES = ['user.html', 'tracelog.html', 'browser-query.html', 'control.html'];
 app.use((req, res, next) => {
   const name = path.basename(req.path);
@@ -754,6 +759,27 @@ app.get('/api/apk-sync-notes', (req, res, next) => {
   });
 });
 
+// Buat surat impor (.doc) dari template untuk halaman /DocImport.
+// Body JSON: { docType: "surat-kuasa-pabean" | "surat-kuasa-karantina" |
+// "surat-tugas-karantina", fields: { tanggalSurat, namaMt, koli, blNo, blTgl, ... } }.
+app.post('/api/doc-import/generate', (req, res, next) => {
+  try {
+    const body = req.body || {};
+    const docType = String(pick(body, 'docType', 'DocType') ?? '').trim();
+    const values = pick(body, 'fields', 'Fields') || body;
+    const { content, label } = createDoc(docType, values);
+    const suffix = String(pick(values, 'blNo', 'BlNo', 'invNo', 'InvNo') ?? '')
+      .trim().replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^_+|_+$/g, '');
+    const filename = `${label}${suffix ? ` - ${suffix}` : ''}.doc`;
+    res.setHeader('Content-Type', 'application/msword');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Length', content.length);
+    return res.send(content);
+  } catch (error) {
+    return next(error);
+  }
+});
+
 // --- Pengaturan aplikasi (App_Settings) ---
 // Dipakai halaman /Control: nomor notifikasi WhatsApp dan versi ScanWH wajib.
 const SETTING_NAMES = ['WaNotifMulai', 'WaNotifSelesai', 'ScanWhVersion', 'LoginVersionAllowed', 'FonnteToken'];
@@ -1189,6 +1215,7 @@ app.post('/api/containers', async (req, res, next) => {
 });
 
 app.put('/api/containers/:containerNo', async (req, res, next) => {
+  let connection;
   try {
     const oldNo = validateContainerNo(req.params.containerNo);
     const body = req.body || {};
@@ -1196,25 +1223,55 @@ app.put('/api/containers/:containerNo', async (req, res, next) => {
     const userId = String(pick(body, 'UserID', 'userId') ?? '').trim();
     if (!userId) throw new ValidationError('UserID wajib diisi');
     if (userId.length > 100) throw new ValidationError('UserID maksimal 100 karakter');
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
     try {
-      const [result] = await pool.query(
+      const [result] = await connection.query(
         'UPDATE `Containers` SET `ContainerNo` = ?, `UserID` = ?, `UpdateTime` = CURRENT_TIMESTAMP WHERE `ContainerNo` = ?',
         [containerNo, userId, oldNo],
       );
       if (result.affectedRows === 0) {
-        const [rows] = await pool.query('SELECT 1 FROM `Containers` WHERE `ContainerNo` = ?', [containerNo]);
-        if (!rows.length) return res.status(404).json({ ok: false, error: 'Container No tidak ditemukan' });
+        const [rows] = await connection.query('SELECT 1 FROM `Containers` WHERE `ContainerNo` = ?', [containerNo]);
+        if (!rows.length) {
+          await connection.rollback();
+          return res.status(404).json({ ok: false, error: 'Container No tidak ditemukan' });
+        }
       }
+      // Container No berubah: nomor lama ikut diganti di semua tabel yang
+      // menyimpan nomor container (satu transaksi dengan tabel Containers).
+      const updated = { arrivalChecks: 0, photos: 0, optionalDefects: 0, containerApk: 0 };
+      if (oldNo !== containerNo) {
+        const relatedTables = [
+          ['Arrival_Check_Tmp', 'arrivalChecks'],
+          ['Arrival_Check_Photos', 'photos'],
+          ['Arrival_Check_Optional_Defects', 'optionalDefects'],
+          ['Continers_apk', 'containerApk'],
+        ];
+        for (const [table, key] of relatedTables) {
+          const [moved] = await connection.query(
+            `UPDATE \`${table}\` SET \`PalletNo\` = ? WHERE \`PalletNo\` = ?`,
+            [containerNo, oldNo],
+          );
+          updated[key] = moved.affectedRows;
+        }
+      }
+      await connection.commit();
+      const [rows] = await pool.query('SELECT `ContainerNo`, `UserID`, `IsActive`, `IsArrivalCheck`, `Addtime`, `UpdateTime` FROM `Containers` WHERE `ContainerNo` = ?', [containerNo]);
+      return res.json({ ok: true, container: rows[0], updated });
     } catch (error) {
+      await connection.rollback();
       if (error.code === 'ER_DUP_ENTRY') {
-        return res.status(409).json({ ok: false, error: 'Container No sudah terdaftar' });
+        return res.status(409).json({
+          ok: false,
+          error: 'Container No sudah terdaftar atau sudah dipakai di data lain (Arrival Check/APK)',
+        });
       }
       throw error;
     }
-    const [rows] = await pool.query('SELECT `ContainerNo`, `UserID`, `IsActive`, `IsArrivalCheck`, `Addtime`, `UpdateTime` FROM `Containers` WHERE `ContainerNo` = ?', [containerNo]);
-    return res.json({ ok: true, container: rows[0] });
   } catch (error) {
     return next(error);
+  } finally {
+    if (connection) connection.release();
   }
 });
 

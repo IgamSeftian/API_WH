@@ -183,10 +183,19 @@ form.addEventListener('submit', async (event) => {
   saveButton.disabled = true;
   try {
     if (editingNo) {
-      await request(`/api/containers/${encodeURIComponent(editingNo)}`, {
+      const body = await request(`/api/containers/${encodeURIComponent(editingNo)}`, {
         method: 'PUT', body: JSON.stringify({ ContainerNo: containerNo, UserID: userId }),
       });
-      showMessage('Container berhasil diperbarui.', 'success');
+      const updated = body.updated || {};
+      const total = (updated.arrivalChecks || 0) + (updated.photos || 0)
+        + (updated.optionalDefects || 0) + (updated.containerApk || 0);
+      showMessage(
+        containerNo !== editingNo && total > 0
+          ? `Container diperbarui ke ${containerNo} (ikut dipindah: ${updated.arrivalChecks || 0} arrival check, `
+            + `${updated.photos || 0} foto, ${updated.optionalDefects || 0} optional defect, ${updated.containerApk || 0} container APK).`
+          : 'Container berhasil diperbarui.',
+        'success',
+      );
     } else {
       await request('/api/containers', {
         method: 'POST', body: JSON.stringify({ ContainerNo: containerNo, UserID: userId }),

@@ -23,6 +23,8 @@ API_WH/
 │  ├─ config.js    # baca .env (PORT, API_TOKEN, batas ukuran, pallet list, WhatsApp)
 │  ├─ whatsapp.js  # pengirim WhatsApp Cloud API (Meta) + normalisasi nomor
 │  ├─ download.js  # PDF Report Arrival Check/Berat Awal + ZIP foto (untuk /api/Download)
+│  ├─ docimport.js # isi template surat impor (.doc) halaman /DocImport
+│  ├─ doc-templates/ # template RTF bertoken surat (Pabean, Karantina Kuasa, Karantina Tugas)
 │  ├─ linkcrypt.js # enkripsi/dekripsi AES-256-GCM parameter URL (salt dari config)
 │  ├─ db.js        # skema CREATE TABLE IF NOT EXISTS + migrasi
 │  └─ server.js    # entrypoint: initSchema lalu listen, graceful shutdown
@@ -41,6 +43,9 @@ API_WH/
 │  ├─ browser-query.js   # editor SQL + tampilan hasil
 │  ├─ control.html       # halaman Control (/Control, level 1)
 │  ├─ control.js         # pengaturan notifikasi WA + versi ScanWH
+│  ├─ doc-import.html    # halaman Doc Import (/DocImport): form surat impor
+│  ├─ doc-import.js      # kirim isian form lalu unduh .doc
+│  ├─ doc-import.css     # style tombol buat dokumen
 │  ├─ admin-tools.css    # style bersama Trace Log & Browser Query
 ├─ installer/
 │  ├─ install.bat      # dijalankan di mesin target (dari dalam exe)
@@ -187,7 +192,7 @@ Jika `API_TOKEN` diisi: header `Authorization: Bearer <token>` atau `x-api-token
 | DELETE | `/api/container` | Nonaktifkan semua container aktif |
 | GET | `/api/containers` | Daftar container (`IsActive`, `IsArrivalCheck`, `BeratAwal` = total `grossKg`) + `active` pertama |
 | POST | `/api/containers` | Tambah container (`{ ContainerNo, UserID }`); 409 bila sudah ada |
-| PUT | `/api/containers/:containerNo` | Ubah `ContainerNo`/`UserID` container (404 bila tidak ada, 409 bila bentrok) |
+| PUT | `/api/containers/:containerNo` | Ubah `ContainerNo`/`UserID` container (404 bila tidak ada, 409 bila bentrok); jika `ContainerNo` berubah, nomor lama ikut diganti di `Arrival_Check_Tmp`, `Arrival_Check_Photos`, `Arrival_Check_Optional_Defects`, dan `Continers_apk` (satu transaksi) |
 | POST | `/api/containers/:containerNo/activate` | Aktifkan container |
 | POST | `/api/containers/:containerNo/deactivate` | Nonaktifkan container |
 | DELETE | `/api/containers/:containerNo` | Hapus container + foto (`Arrival_Check_Photos`) & optional defect miliknya |
@@ -207,6 +212,8 @@ Jika `API_TOKEN` diisi: header `Authorization: Bearer <token>` atau `x-api-token
 | GET | `/TraceLog` | Halaman Trace Log (hanya level 1 / Full Akses) |
 | GET | `/BrowserQuery` | Halaman Browser Query (hanya level 1 / Full Akses) |
 | GET | `/Control` | Halaman Control: notifikasi WA & versi ScanWH (hanya level 1 / Full Akses) |
+| GET | `/DocImport` | Halaman Doc Import: form pembuatan surat impor (.doc) |
+| POST | `/api/doc-import/generate` | Buat surat impor (.doc) dari template: body `{ docType, fields }` (lihat bagian Doc Import) |
 
 ### Login operator (`GET /api/login`)
 
@@ -362,7 +369,7 @@ berikut:
   (HttpOnly, 4 jam); logout lewat `POST /logout`. Halaman memakai tabel `Users`
   yang sama dengan login APK. Menu bar di topbar (tombol **Menu**, bisa
   hide/show, tersimpan di localStorage) berisi tautan Main Gudang, Master Containers,
-  Container APK, Data Arrival Check, sub menu **Tools Admin** (Master Users,
+  Container APK, Data Arrival Check, Doc Import, sub menu **Tools Admin** (Master Users,
   Trace Log, Browser Query; hanya untuk level 1), dan Logout.
 - **Main Gudang:** halaman `http://<alamat-server>:8080/Main` (wajib login;
   `/home` dan `/dashboard` dialihkan ke sini). Menampilkan KPI (total container,
@@ -387,6 +394,33 @@ UI halaman web (Master Containers, Master Users) wajib login lewat `/login`
 permintaan API dari UI akan menerima 401 sampai UI ditambah dukungan input/token.
 Jangan menonaktifkan token untuk jaringan yang tidak tepercaya hanya agar UI bisa
 memuat data.
+
+### Doc Import (halaman `/DocImport`)
+
+Membuat surat impor `.doc` (isi RTF dari template surat contoh di
+`C:\Igam\Contoh\Surat2`, disimpan di `src/doc-templates/` sebagai RTF bertoken
+`@@NAMA@@`). Endpoint `POST /api/doc-import/generate` menerima body JSON
+`{ docType, fields }` dan membalas file `application/msword` (nama file
+`<Jenis Surat> - <BL/Invoice>.doc`):
+
+- `docType`: `surat-kuasa-pabean`, `surat-kuasa-karantina`, atau `surat-tugas-karantina`.
+- `fields`: `nomorSurat`, `tanggalSurat`, `namaMt`, `koli`, `blNo`, `blTgl`, `invNo`, `invTgl`,
+  `nilai`, `penerbit`, `phytoNo`, `phytoTgl`, `cooNo`, `cooTgl`, `kepNo`, `kepTgl`.
+  Tanggal dikirim `YYYY-MM-DD` lalu diformat `3 Desember 2026` (KEPMENTAN:
+  `1-Okt-2026`). Field kosong menjadi teks kosong.
+- `nomorSurat` dipakai baris `Nomor : <no> /ADM-IMP/MARL/ <bulan> /<tahun>`: bulan
+  ditulis romawi dan tahun 2 digit, keduanya diambil otomatis dari `tanggalSurat`.
+- Di halaman: `tanggalSurat` default tanggal hari ini, `nomorSurat` default nomor
+  terpakai + 1 bila masih tahun yang sama (mulai 1 bila tahun berganti) dan naik
+  lagi +1 setelah Surat Kuasa Pabean dibuat (masih bisa diedit), dan
+  `kepNo`/`kepTgl` default dari proses sebelumnya; ketiganya disimpan di
+  localStorage (`scanwh-doc-import-last`) setelah dokumen berhasil dibuat.
+- `namaMt` hanya angkanya (mis. `84` -> "84 MT Certified Seed Potatoes Variety Bliss");
+  `koli` hanya angka (unit BAGS tetap dari template); `nilai` hanya angka (prefix AUD tetap).
+- Pemakaian per surat: Pabean semua field; Karantina Kuasa: invoice, BL, nilai,
+  nama barang, phytosanitary, tanggal surat; Karantina Tugas: hanya tanggal surat.
+- Sesi web level 5 (view) tidak bisa generate (POST /api ditolak 403); tombol di
+  halaman dinonaktifkan.
 
 ### Aturan validasi (di `src/app.js`)
 - `PalletNo`: wajib, di-trim, uppercase, maks 11 karakter.
@@ -755,4 +789,39 @@ Entri ditandai `[AI]` ditulis oleh asisten AI (opencode). Tanggal format `YYYY-M
   jadi container yang sudah selesai Arrival Check tetap ditarik APK asalkan
   `Containers.IsActive = 1` (filter aktif tetap). Kolom `IsArrivalCheck` tidak
   lagi wajib ada di `PALLET_LIST_TABLE`.
+- [AI] 2026-12-23: Halaman baru `/DocImport` (form) + `POST /api/doc-import/generate`
+  untuk membuat surat impor `.doc` (RTF) dari template surat contoh: Surat Kuasa
+  Pabean, Surat Kuasa Karantina, Surat Tugas Karantina. Template RTF bertoken
+  disimpan di `src/doc-templates/` (dibuat dari dokumen Word asli, gambar logo
+  dikonversi ke PNG agar file kecil), pengisian & format tanggal Indonesia di
+  `src/docimport.js` (escape RTF untuk isian). Halaman memakai sesi login yang
+  sama; link Doc Import ditambahkan ke menu semua halaman web.
+- [AI] 2026-12-23: `/DocImport` diperbaiki: logo kop header diganti dari
+  `C:\Igam\Contoh\LogoCop.png` (sebelumnya hasil konversi logo lama di dokumen);
+  Tanggal Surat default hari ini; Nomor Surat jadi isian dengan preview
+  `Nomor: <no> /ADM-IMP/MARL/ <bulan romawi> /<tahun 2 digit>` (bulan dan tahun
+  mengikuti Tanggal Surat, nomor default nomor terpakai + 1 selama tahun sama);
+  No./Tgl. KEPMENTAN default dari proses sebelumnya. Nilai terakhir disimpan di
+  localStorage `scanwh-doc-import-last`.
+- [AI] 2026-12-23: Template Doc Import: `\picscalex`/`\picscaley` gambar kop
+  dikembalikan ke nilai asli dokumen (32/29) - sebelumnya ikut diubah ke 100
+  sehingga logo tampil 3x lebih besar dan tata letak bergeser. Ukuran kertas
+  (A4), margin, dan jumlah halaman sekarang sama dengan dokumen asli di
+  `C:\Igam\Contoh\Surat2` (1 halaman); yang diganti hanya isi gambar logonya.
+  Nomor Surat otomatis naik +1 setelah Surat Kuasa Pabean berhasil dibuat
+  (tetap bisa diedit) dan melanjutkan nomor terakhir saat halaman dibuka lagi.
+- [AI] 2026-12-23: Gambar kop Doc Import tidak lagi terpotong di bagian bawah:
+  gambar dari `LogoCop.png` di-render pada kanvas yang rasionya sama dengan
+  `\picwgoal/\pichgoal` dokumen asli (margin putih otomatis), sehingga logo
+  tampil utuh. Ukuran kertas, margin, dan jumlah halaman (1) tetap sama dengan
+  dokumen contoh.
+- [AI] 2026-12-23: Kop logo masih terpotong bawah setelah perbaikan rasio
+  sebelumnya; sekarang kanvas logo mengikuti kotak tampilan efektif
+  (`picwgoal * picscalex`) / (`pichgoal * picscaley`), jadi logo tampil sedikit
+  lebih kecil dengan margin putih kiri-kanan dan tidak terpotong.
+- [AI] 2026-12-23: `/MasterContainers` - edit No Container sekarang ikut
+  memperbarui nomor container di semua tabel terkait (`Arrival_Check_Tmp`,
+  `Arrival_Check_Photos`, `Arrival_Check_Optional_Defects`, `Continers_apk`)
+  dalam satu transaksi bersama tabel `Containers` (rollback semua bila ada
+  bentrok, 409); pesan sukses menampilkan jumlah baris yang ikut dipindah.
 

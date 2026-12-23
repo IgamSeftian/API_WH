@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Doc Import · ScanWH</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/container.css">
+  <link rel="stylesheet" href="/menu.css">
+  <link rel="stylesheet" href="/admin-tools.css">
+  <link rel="stylesheet" href="/doc-import.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-title">
+      <div class="menu-anchor">
+        <button id="menuToggle" class="menu-toggle" type="button" aria-controls="mainMenu" aria-expanded="false">
+          <span class="menu-icon" aria-hidden="true"><span></span><span></span><span></span></span>
+          Menu
+          <span class="menu-caret" aria-hidden="true">▼</span>
+        </button>
+        <nav id="mainMenu" class="main-menu" hidden aria-label="Menu utama">
+          <a href="/Main">Main Gudang</a>
+          <a href="/MasterContainers">Master Containers</a>
+          <a href="/ContainerApk">Container APK</a>
+          <a href="/DataArrival">Data Arrival Check</a>
+          <a href="/DocImport" class="active">Doc Import</a>
+          <div class="menu-group">
+            <button type="button" class="menu-group-toggle" aria-expanded="false" aria-controls="toolsAdminMenu">
+              Tools Admin <span class="menu-group-caret" aria-hidden="true">▾</span>
+            </button>
+            <div id="toolsAdminMenu" class="menu-submenu">
+              <div class="menu-submenu-inner">
+                <a href="/MasterUsers">Master Users</a>
+                <a href="/TraceLog">Trace Log</a>
+                <a href="/BrowserQuery">Browser Query</a>
+                <a href="/Control">Control</a>
+              </div>
+            </div>
+          </div>
+          <hr class="menu-sep">
+          <form method="post" action="/logout">
+            <button type="submit">Logout</button>
+          </form>
+        </nav>
+      </div>
+      <div>
+        <h1>Doc Import</h1>
+        <p class="subtitle">Buat surat impor (.doc) dari template surat contoh</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span id="sessionInfo" class="session-info"></span>
+    </div>
+  </header>
+  <main>
+    <form id="docForm" class="cards-form" autocomplete="off" onsubmit="return false;">
+      <section class="card">
+        <div class="card-head">
+          <h2>Nomor &amp; Tanggal Surat</h2>
+        </div>
+        <div class="container-form">
+          <label>Nomor Surat
+            <input id="nomorSurat" type="number" min="0" placeholder="83">
+          </label>
+          <label>Tanggal Surat (Depok, ...)
+            <input id="tanggalSurat" type="date">
+          </label>
+        </div>
+        <p id="nomorPreview" class="summary">Nomor: … /ADM-IMP/MARL/ … /…</p>
+        <p class="summary">Nomor Surat bertambah tiap surat baru selama masih tahun yang sama; bulan (romawi)
+          dan tahun mengikuti Tanggal Surat. Tanggal ini juga dipakai di bagian bawah ketiga surat.</p>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Data Barang</h2>
+        </div>
+        <div class="container-form">
+          <label>Nama Barang (MT)
+            <input id="namaMt" type="number" min="0" step="any" placeholder="84">
+          </label>
+          <label>Jumlah Koli (BAGS)
+            <input id="koli" type="number" min="0" placeholder="3360">
+          </label>
+        </div>
+        <p class="summary">Contoh: Nama Barang diisi 84 &rarr; &ldquo;84 MT Certified Seed Potatoes Variety Bliss&rdquo;.</p>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Bill of Lading &amp; Invoice</h2>
+        </div>
+        <div class="container-form">
+          <label>No. Bill of Lading
+            <input id="blNo" type="text" maxlength="40" placeholder="OOLU2345536270">
+          </label>
+          <label>Tgl. Bill of Lading
+            <input id="blTgl" type="date">
+          </label>
+          <label>No. Invoice
+            <input id="invNo" type="text" maxlength="40" placeholder="Inv-1333">
+          </label>
+          <label>Tgl. Invoice
+            <input id="invTgl" type="date">
+          </label>
+          <label>Nilai Invoice (AUD)
+            <input id="nilai" type="text" maxlength="40" placeholder="188.020">
+          </label>
+          <label>Penerbit Invoice
+            <input id="penerbit" type="text" maxlength="60" placeholder="AUS POTATOES PTY LTD">
+          </label>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Dokumen Lainnya</h2>
+        </div>
+        <div class="container-form">
+          <label>No. Phytosanitary
+            <input id="phytoNo" type="text" maxlength="40" placeholder="12041422">
+          </label>
+          <label>Tgl. Phytosanitary
+            <input id="phytoTgl" type="date">
+          </label>
+          <label>No. COO
+            <input id="cooNo" type="text" maxlength="40" placeholder="EC1326142894">
+          </label>
+          <label>Tgl. COO
+            <input id="cooTgl" type="date">
+          </label>
+          <label>No. KEPMENTAN
+            <input id="kepNo" type="text" maxlength="60" placeholder="3493/PI.300/D/10/2026">
+          </label>
+          <label>Tgl. KEPMENTAN
+            <input id="kepTgl" type="date">
+          </label>
+        </div>
+        <p class="summary">No. COO dan KEPMENTAN hanya dipakai di Surat Kuasa Pabean.</p>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Buat Dokumen</h2>
+        </div>
+        <p id="message" class="form-message" role="status" aria-live="polite"></p>
+        <div class="doc-actions">
+          <button class="btn btn--primary" type="button" data-doc-type="surat-kuasa-pabean">Surat Kuasa Pabean</button>
+          <button class="btn" type="button" data-doc-type="surat-kuasa-karantina">Surat Kuasa Karantina</button>
+          <button class="btn" type="button" data-doc-type="surat-tugas-karantina">Surat Tugas Karantina</button>
+        </div>
+        <p class="summary">File .doc langsung diunduh dan bisa dibuka/disunting di Microsoft Word.
+          Surat Tugas Karantina hanya memakai Tanggal Surat.</p>
+      </section>
+    </form>
+  </main>
+  <script src="/menu.js"></script>
+  <script src="/doc-import.js"></script>
+</body>
+</html>

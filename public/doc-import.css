@@ -1,0 +1,2 @@
+.doc-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.doc-actions .btn { min-width: 180px; }
